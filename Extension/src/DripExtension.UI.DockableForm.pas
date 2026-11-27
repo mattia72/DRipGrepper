@@ -187,6 +187,12 @@ procedure TRipGrepperDockableForm.ChangedTheme;
 begin
 	var
 	dbgMsg := TDebugMsgBeginEnd.New('TRipGrepperDockableForm.ChangedTheme');
+	// The notifier is registered at IDE start, but the frame is created only when the dockable form is first shown.
+	if not Assigned(ParentFrame) then begin
+		dbgMsg.Msg('ParentFrame not created yet, nothing to update');
+		Exit;
+	end;
+
 	ParentFrame.UpdateUIStyle();
 	TIDEThemeHelper.ApplyTheme(ParentFrame);
 end;

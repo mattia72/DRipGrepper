@@ -88,6 +88,9 @@ destructor TParentFrame.Destroy;
 begin
 	var
 	dbgMsg := TDebugMsgBeginEnd.New('TParentFrame.Destroy');
+	if ParentFrame = Self then begin
+		ParentFrame := nil;
+	end;
 	inherited;
 end;
 
