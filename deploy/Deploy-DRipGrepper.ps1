@@ -793,6 +793,26 @@ function New-ReleaseWithAsset {
     }
 }
 
+function Test-GitHubToken {
+    # Verify the token from SECRET_TOKEN before any release call, so an expired
+    # or revoked token fails early with a clear message instead of a raw 401.
+    try {
+        $user = Invoke-RestMethod -Uri 'https://api.github.com/user' -Method GET -Headers $global:headers -ErrorAction Stop
+        Write-Host "GitHub token is valid (authenticated as $($user.login))" -ForegroundColor Green
+        return $true
+    }
+    catch {
+        $statusCode = $_.Exception.Response.StatusCode.value__
+        if ($statusCode -eq 401) {
+            Write-Error "FATAL: The GitHub token in $PSScriptRoot\SECRET_TOKEN is invalid, expired or revoked. Create a new personal access token and replace the first line of that file."
+        }
+        else {
+            Write-Error "FATAL: GitHub token check failed (HTTP $statusCode): $($_.Exception.Message)"
+        }
+        return $false
+    }
+}
+
 function Clear-ScoopTokenEnvironment {
   # SilentlyContinue still feeds missing-path errors into an enclosing ErrorVariable.
   foreach ($name in 'SCOOP_GH_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN') {
@@ -923,9 +943,14 @@ function New-Deploy {
     $global:PrevVersion = $versionInfo.PreviousVersion
 
     # Check for GitHub token only if GitHub operations are requested
-    if (($DeployToGitHub -or $AddMissingAsset) -and -not $global:Token) {
-        Write-Error "FATAL: GITHUB_TOKEN environment variable is not set. Please set it with a personal access token for GitHub operations."
-        exit 1
+    if ($DeployToGitHub -or $AddMissingAsset) {
+        if (-not $global:Token) {
+            Write-Error "FATAL: No GitHub token found. Put a personal access token in the first line of $PSScriptRoot\SECRET_TOKEN."
+            exit 1
+        }
+        if (-not (Test-GitHubToken)) {
+            exit 1
+        }
     }
 
     if ($LocalDeploy -or $DeployToGitHub -or $BuildStandalone -or $BuildExtension -or $BuildUIComponents -or $BuildUnittest -or $RunUnittest -or $DeployToTransferDrive) {
