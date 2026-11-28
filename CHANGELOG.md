@@ -1,5 +1,16 @@
 ﻿# Changelog
 
+## [v5.2.0-beta] - 2026-11-26
+
+*In memory of Richard.*
+
+### 💥 Added
+
+### 🔄 Changed
+
+### 🐞 Fixed
+- https://github.com/mattia72/DRipGrepper/issues/17
+
 ## [v5.1.0-beta] - 2026-11-12
 
 *In memory of Richard.*
