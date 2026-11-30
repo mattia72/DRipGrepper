@@ -2209,6 +2209,7 @@ begin
 
 	if not _sNewStyle.IsEmpty then begin
 		StyleName := _sNewStyle;
+		MiddleLeftFrame1.UpdateUIStyle(styleName);
 		BottomFrame.UpdateUIStyle(styleName);
 	end;
 

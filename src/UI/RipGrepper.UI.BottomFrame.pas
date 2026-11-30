@@ -5,6 +5,7 @@ interface
 uses
 	Winapi.Windows,
 	Winapi.Messages,
+	Winapi.UxTheme,
 	System.SysUtils,
 	System.Variants,
 	System.Classes,
@@ -37,6 +38,7 @@ type
 		procedure Timer1Timer(Sender : TObject);
 
 		private
+			FBorderColor : TColor;
 			FIsInitialized : Boolean;
 			FSpinnerFrame : Integer;
 			FStatusBarMessage : string;
@@ -54,6 +56,7 @@ type
 			procedure AfterHistObjChange;
 			procedure Initialize();
 			procedure AfterSearch;
+			procedure ApplyThemeColors(_bgColor, _fgColor, _borderColor : TColor; _bDark : Boolean);
 			procedure BeforeSearch(var _bAbort : Boolean);
 			procedure SetReadyStatus;
 			procedure UpdateUIStyle(_sNewStyle : string = '');
@@ -83,6 +86,7 @@ constructor TRipGrepperBottomFrame.Create(AOwner : TComponent);
 begin
 	inherited;
 	BottomFrame := self;
+	FBorderColor := clNone;
 	FIsInitialized := False;
 end;
 
@@ -298,17 +302,72 @@ begin
 	ACanvas.TextOut(textLeft, textY, FStatusBarStatus);
 end;
 
+procedure TRipGrepperBottomFrame.ApplyThemeColors(_bgColor, _fgColor, _borderColor : TColor; _bDark : Boolean);
+begin
+	FBorderColor := _borderColor;
+	// The themed status bar draws a light pane background and border for every panel, regardless of
+	// the panel bevel. Classic drawing honors the colors and the bevel, so the theme is removed for dark.
+	if StatusBar1.HandleAllocated then begin
+		if _bDark then begin
+			SetWindowTheme(StatusBar1.Handle, '', '');
+		end else begin
+			SetWindowTheme(StatusBar1.Handle, nil, nil);
+		end;
+	end;
+	// The status bar paints itself with the VCL style of this module, not with the IDE theme,
+	// so the colors are set explicitly and all panels are drawn by OnDrawPanel.
+	StatusBar1.StyleElements := StatusBar1.StyleElements - [seClient, seFont];
+	StatusBar1.Color := _bgColor;
+	StatusBar1.Font.Color := _fgColor;
+	for var i : Integer := 0 to StatusBar1.Panels.Count - 1 do begin
+		StatusBar1.Panels[i].Style := psOwnerDraw;
+		StatusBar1.Panels[i].Bevel := pbNone; // the native bevel is always light, a border is drawn in OnDrawPanel
+	end;
+	StatusBar1.Invalidate();
+end;
+
 procedure TRipGrepperBottomFrame.StatusBar1DrawPanel(StatusBar : TStatusBar; Panel : TStatusPanel; const Rect : TRect);
 begin
+	if not(seClient in StatusBar.StyleElements) then begin
+		StatusBar.Canvas.Brush.Color := StatusBar.Color;
+		StatusBar.Canvas.Font.Color := StatusBar.Font.Color;
+	end;
+
 	if Panel = StatusBar1.Panels[PNL_STATUS_IDX] then begin
 		DrawStatusPanel(StatusBar.Canvas, Rect);
 	end else if Panel = StatusBar1.Panels[PNL_INFO_IDX] then begin
+		if not(seClient in StatusBar.StyleElements) then begin
+			StatusBar.Canvas.FillRect(Rect);
+		end;
 		// Draw the info icon centered in the panel rect
 		var
 		x := Rect.Left + (Rect.Width - ImageList1.Width) div 2;
 		var
 		y := Rect.Top + (Rect.Height - ImageList1.Height) div 2;
 		ImageList1.Draw(StatusBar.Canvas, x, y, 1);
+	end else begin
+		var
+		textRect := Rect;
+		StatusBar.Canvas.FillRect(textRect);
+		textRect.Inflate(-4, 0);
+		var
+		flags : Cardinal := DT_SINGLELINE or DT_VCENTER or DT_END_ELLIPSIS or DT_NOPREFIX;
+		case Panel.Alignment of
+			taRightJustify :
+			flags := flags or DT_RIGHT;
+			taCenter :
+			flags := flags or DT_CENTER;
+			else
+			flags := flags or DT_LEFT;
+		end;
+		StatusBar.Canvas.Brush.Style := bsClear;
+		DrawText(StatusBar.Canvas.Handle, PChar(Panel.Text), Length(Panel.Text), textRect, flags);
+	end;
+
+	if (FBorderColor <> clNone) and not(seClient in StatusBar.StyleElements) then begin
+		StatusBar.Canvas.Brush.Style := bsSolid;
+		StatusBar.Canvas.Brush.Color := FBorderColor;
+		StatusBar.Canvas.FrameRect(Rect);
 	end;
 end;
 
