@@ -33,6 +33,7 @@ type
 			FHeaderBorderColor : TColor;
 			FIsInitialized : Boolean;
 			FSettings : TRipGrepperSettings;
+			class var FLiveCount : Integer;
 			function GetSettings : TRipGrepperSettings;
 			procedure FrameOnShowHide(var M : TMessage); message CM_SHOWINGCHANGED;
 			function GetIsInitialized() : Boolean;
@@ -49,6 +50,8 @@ type
 
 		public
 			constructor Create(AOwner : TComponent); override;
+			// True until the destructor of the last frame instance is completely finished
+			class function HasLiveInstance : Boolean; static;
 			destructor Destroy; override;
 			procedure AfterConstruction; override;
 			procedure BeforeDestruction; override;
@@ -94,6 +97,8 @@ type
 
 constructor TParentFrame.Create(AOwner : TComponent);
 begin
+	// before inherited: the destructor is called also if the construction fails
+	Inc(FLiveCount);
 	inherited;
 	ParentFrame := self;
 	FIsInitialized := False;
@@ -109,6 +114,12 @@ begin
 		ParentFrame := nil;
 	end;
 	inherited;
+	Dec(FLiveCount);
+end;
+
+class function TParentFrame.HasLiveInstance : Boolean;
+begin
+	Result := FLiveCount > 0;
 end;
 
 procedure TParentFrame.AfterConstruction;

@@ -3,6 +3,8 @@ unit DripExtension.UI.DockableForm;
 interface
 
 uses
+	System.Types,
+	Vcl.Controls,
 	Vcl.Forms,
 	Vcl.ActnList,
 	Vcl.ImgList,
@@ -15,15 +17,40 @@ uses
 	RipGrepper.UI.MainForm;
 
 type
+	/// <summary>
+	/// Remembers a dock site and forgets it if the site is destroyed.
+	/// </summary>
+	TDockSiteWatcher = class(TComponent)
+		private
+			FSite : TWinControl;
+
+		protected
+			procedure Notification(AComponent : TComponent; Operation : TOperation); override;
+
+		public
+			procedure Watch(_site : TWinControl);
+			property Site : TWinControl read FSite;
+	end;
+
 	TRipGrepperDockableForm = class(TInterfacedPersistent, INTACustomDockableForm, INTAIDEThemingServicesNotifier)
 		private
 			FCaption : string;
 			FIdentifier : string;
+			FDockSiteWatcher : TDockSiteWatcher;
+			FFloatBounds : TRect;
+			FIsRecreating : Boolean;
+			FWasDocked : Boolean;
 
 			class var FInstance : TRipGrepperDockableForm;
 			class function GetInstance : TRipGrepperDockableForm; static;
+			procedure captureDockState(_form : TCustomForm);
+			procedure createWindowWhenOldIsGone(_iAttempt : Integer);
+			procedure restoreDockState(_form : TCustomForm);
+			procedure recreateWindow();
+			procedure refreshInPlace();
 
 		public
+			destructor Destroy; override;
 			class function ShowDockableFormAndSearch : TCustomForm;
 			/// <summary>
 			/// Creates an OleDockForm container for our Frame
@@ -164,14 +191,43 @@ uses
 	RipGrepper.Common.Constants,
 	RipGrepper.Tools.DebugUtils,
 	RipGrepper.UI.ParentFrame,
+	System.StrUtils,
 	System.SysUtils,
 	Winapi.Windows,
 	System.TypInfo,
 	RipGrepper.Common.IOTAUtils,
-	Vcl.Controls,
 	RipGrepper.Settings.AppSettings,
 	RipGrepper.Settings.RipGrepperSettings,
 	RipGrepper.Helper.UI.DarkMode;
+
+const
+	RECREATE_DELAY_MS = 100;
+	RECREATE_MAX_ATTEMPTS = 50;
+
+procedure TDockSiteWatcher.Notification(AComponent : TComponent; Operation : TOperation);
+begin
+	inherited;
+	if (Operation = opRemove) and (AComponent = FSite) then begin
+		FSite := nil;
+	end;
+end;
+
+procedure TDockSiteWatcher.Watch(_site : TWinControl);
+begin
+	if Assigned(FSite) then begin
+		FSite.RemoveFreeNotification(Self);
+	end;
+	FSite := _site;
+	if Assigned(FSite) then begin
+		FSite.FreeNotification(Self);
+	end;
+end;
+
+destructor TRipGrepperDockableForm.Destroy;
+begin
+	FDockSiteWatcher.Free;
+	inherited;
+end;
 
 procedure TRipGrepperDockableForm.AfterSave;
 begin
@@ -193,9 +249,164 @@ begin
 		Exit;
 	end;
 
+	if FIsRecreating then begin
+		dbgMsg.Msg('Window is being recreated already');
+		Exit;
+	end;
+
+	// A running search would be lost with the window, the theme is refreshed in place then.
+	if ParentFrame.MainFrame.IsSearchRunning() then begin
+		dbgMsg.Msg('Search is running, refresh in place');
+		refreshInPlace();
+	end else begin
+		recreateWindow();
+	end;
+end;
+
+procedure TRipGrepperDockableForm.refreshInPlace();
+begin
 	ParentFrame.UpdateUIStyle();
 	TIDEThemeHelper.ApplyTheme(ParentFrame);
 	ParentFrame.RefreshThemedControls();
+end;
+
+procedure TRipGrepperDockableForm.recreateWindow();
+begin
+	var
+	dbgMsg := TDebugMsgBeginEnd.New('TRipGrepperDockableForm.recreateWindow');
+
+	// The controls of a window created under the old theme can't be restyled reliably in place.
+	// A window created under the new theme is styled by the IDE, as at the IDE start.
+	// TopForm = False: the nearest form is the dockable form. The topmost one is the IDE main window if docked.
+	var
+	hostForm := GetParentForm(ParentFrame, False);
+	if (not Assigned(hostForm)) or (hostForm = Application.MainForm) then begin
+		dbgMsg.Msg('No host form, refresh in place');
+		refreshInPlace();
+		Exit;
+	end;
+
+	captureDockState(hostForm);
+	FIsRecreating := True;
+	try
+		// The IDE only hides the closed dockable form, so it is released explicitly (asynchronously).
+		// The frame stores its history in BeforeDestruction and ParentFrame is reset in its destructor.
+		hostForm.Close();
+		hostForm.Release();
+	except
+		on e : Exception do begin
+			FIsRecreating := False;
+			dbgMsg.ErrorMsg(e.Message);
+			Exit;
+		end;
+	end;
+
+	createWindowWhenOldIsGone(0);
+end;
+
+procedure TRipGrepperDockableForm.captureDockState(_form : TCustomForm);
+begin
+	var
+	dbgMsg := TDebugMsgBeginEnd.New('TRipGrepperDockableForm.captureDockState');
+
+	if not Assigned(FDockSiteWatcher) then begin
+		FDockSiteWatcher := TDockSiteWatcher.Create(nil);
+	end;
+	FDockSiteWatcher.Watch(_form.HostDockSite);
+	FFloatBounds := _form.BoundsRect;
+	FWasDocked := Assigned(_form.HostDockSite);
+
+	if Assigned(_form.HostDockSite) then begin
+		dbgMsg.MsgFmt('Docked in %s "%s", clients: %d, align: %d',
+			{ } [_form.HostDockSite.ClassName, _form.HostDockSite.Name, _form.HostDockSite.DockClientCount,
+			{ } Integer(_form.Align)]);
+	end else begin
+		dbgMsg.MsgFmt('Floating at (%d, %d, %d, %d)', [FFloatBounds.Left, FFloatBounds.Top, FFloatBounds.Right,
+			{ } FFloatBounds.Bottom]);
+	end;
+end;
+
+procedure TRipGrepperDockableForm.restoreDockState(_form : TCustomForm);
+begin
+	var
+	dbgMsg := TDebugMsgBeginEnd.New('TRipGrepperDockableForm.restoreDockState');
+
+	if (not Assigned(_form)) or (not Assigned(FDockSiteWatcher)) then begin
+		Exit;
+	end;
+
+	var
+	site := FDockSiteWatcher.Site;
+	if Assigned(site) then begin
+		if _form.HostDockSite = site then begin
+			dbgMsg.Msg('Already docked in the old site');
+			Exit;
+		end;
+		// dock as a tab of an other client of the site, if there is one
+		var
+		neighbor : TControl := nil;
+		for var i : Integer := 0 to site.DockClientCount - 1 do begin
+			if site.DockClients[i] <> _form then begin
+				neighbor := site.DockClients[i];
+				break;
+			end;
+		end;
+		dbgMsg.MsgFmt('Dock into %s "%s", neighbor: %s', [site.ClassName, site.Name, IfThen(Assigned(neighbor),
+			{ } neighbor.ClassName, 'none')]);
+		try
+			_form.ManualDock(site, neighbor, alClient);
+		except
+			on e : Exception do begin
+				dbgMsg.ErrorMsg(e.Message);
+			end;
+		end;
+	end else if FWasDocked then begin
+		dbgMsg.Msg('Old dock site is gone');
+	end else begin
+		dbgMsg.Msg('Floating, old bounds restored');
+		_form.BoundsRect := FFloatBounds;
+	end;
+end;
+
+procedure TRipGrepperDockableForm.createWindowWhenOldIsGone(_iAttempt : Integer);
+begin
+	// Not inside of the IDE notifier: the IDE still works with the old window there.
+	// The destructor of the old frame pumps messages, so this can run before it is finished.
+	// A new frame would share the singleton settings with the old one, which frees them.
+	TThread.ForceQueue(nil,
+		procedure
+		begin
+			var
+			queuedMsg := TDebugMsgBeginEnd.New('TRipGrepperDockableForm.createWindowWhenOldIsGone');
+			// The IDE can be shutting down meanwhile and the instance is already freed
+			if FInstance <> Self then begin
+				queuedMsg.Msg('Instance destroyed meanwhile');
+				Exit;
+			end;
+			try
+				if TParentFrame.HasLiveInstance() then begin
+					if _iAttempt < RECREATE_MAX_ATTEMPTS then begin
+						queuedMsg.MsgFmt('Old frame is not destroyed yet, attempt %d', [_iAttempt]);
+						createWindowWhenOldIsGone(_iAttempt + 1);
+						Exit;
+					end;
+					if Assigned(ParentFrame) then begin
+						// The IDE only hid the form, the old frame is still alive
+						queuedMsg.Msg('Frame survived the close, refresh in place');
+						refreshInPlace();
+					end else begin
+						queuedMsg.ErrorMsg('Old frame is not destroyed, window is not recreated');
+					end;
+				end else begin
+					restoreDockState((BorlandIDEServices as INTAServices).CreateDockableForm(Self));
+				end;
+			except
+				on e : Exception do begin
+					queuedMsg.ErrorMsg(e.Message);
+				end;
+			end;
+			FIsRecreating := False;
+		end, RECREATE_DELAY_MS);
 end;
 
 procedure TRipGrepperDockableForm.ChangingTheme;
