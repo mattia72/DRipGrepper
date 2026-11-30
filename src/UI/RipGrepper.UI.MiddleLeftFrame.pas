@@ -1073,14 +1073,7 @@ end;
 
 procedure TMiddleLeftFrame.UpdateUIStyle(_sNewStyle : string = '');
 begin
-	var
-	dbgMsg := TDebugMsgBeginEnd.New('TMiddleLeftFrame.UpdateUIStyle');
-
-	if not _sNewStyle.IsEmpty then begin
-		StyleName := _sNewStyle;
-	end;
-
-	dbgMsg.MsgFmt('MiddleLeftFrame.StyleName = %s', [StyleName]);
+	// TODO -cMM: TMiddleLeftFrame.UpdateUIStyle default body inserted
 end;
 
 procedure TMiddleLeftFrame.VstHistoryGetImageIndex(Sender : TBaseVirtualTree; Node : PVirtualNode; Kind : TVTImageKind;
