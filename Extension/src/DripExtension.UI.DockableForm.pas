@@ -267,7 +267,6 @@ procedure TRipGrepperDockableForm.refreshInPlace();
 begin
 	ParentFrame.UpdateUIStyle();
 	TIDEThemeHelper.ApplyTheme(ParentFrame);
-	ParentFrame.RefreshThemedControls();
 end;
 
 procedure TRipGrepperDockableForm.recreateWindow();
