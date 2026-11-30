@@ -60,6 +60,8 @@ type
 
 			class function GetActualThemeMode : EThemeMode;
 			class function GetIdeSystemColor(const _color : TColor) : TColor;
+			// IDE theme color in the extension, the unchanged system color in the standalone app
+			class function GetIdeOrSystemColor(const _color : TColor) : TColor;
 			class function GetIdeStyleColor(const _styleColor : TStyleColor) : TColor;
 			class function GetThemedTextColor : TColor;
 			class function GetThemeNameByMode(const _tm : EThemeMode) : string;
@@ -221,6 +223,14 @@ begin
 		Result := ThemingServices.StyleServices.GetSystemColor(_color);
 	end;
 	{$ENDIF}
+end;
+
+class function TDarkModeHelper.GetIdeOrSystemColor(const _color : TColor) : TColor;
+begin
+	Result := GetIdeSystemColor(_color);
+	if Result = clNone then begin
+		Result := _color;
+	end;
 end;
 
 class function TDarkModeHelper.GetIdeStyleColor(const _styleColor : TStyleColor) : TColor;

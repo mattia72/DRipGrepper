@@ -1335,11 +1335,11 @@ procedure TRipGrepperTopFrame.updateFilterEditTextHint(const _bIsDateMode : Bool
 begin
 	if _bIsDateMode then begin
 		edtFilter.ReadOnly := True;
-		edtFilter.Color := clBtnFace;
+		edtFilter.Color := TDarkModeHelper.GetIdeOrSystemColor(clBtnFace);
 		edtFilter.TextHint := 'Date Filter';
 	end else begin
 		edtFilter.ReadOnly := False;
-		edtFilter.Color := clWindow;
+		edtFilter.Color := TDarkModeHelper.GetIdeOrSystemColor(clWindow);
 		edtFilter.TextHint := 'Filter...';
 		edtFilter.Enabled := Assigned(MainFrame.HistItemObject) and MainFrame.HistItemObject.HasResult;
 		if (not edtFilter.Enabled) and (edtFilter.Text = '') then begin
