@@ -162,6 +162,17 @@ try {
     & {
         function Push-Location { $script:events += 'push-location' }
         function Pop-Location { $script:events += 'pop-location' }
+        function Invoke-RestMethod {
+            $script:events += 'release-metadata'
+            @{ draft = $true; tag_name = 'draft-release' }
+            @{ draft = $false; tag_name = 'published-release' }
+        }
+        function Assert-ScoopReleaseAssets {
+            param($ManifestPath, $Release)
+            $script:events += 'validate-assets'
+            Assert-Equal $Release.tag_name 'published-release' 'Validate the release used by checkver, skipping drafts'
+            if ($script:missingScoopAsset) { throw 'Scoop manifest requires assets missing from GitHub release published-release' }
+        }
         function Clear-ScoopTokenEnvironment { }
         function Set-ScoopAssetTemplates { $script:events += 'manifest' }
         function .\bin\checkver.ps1 { $script:events += 'checkver' }
@@ -180,7 +191,12 @@ try {
         $script:hasChanges = $true
         $script:events = @()
         & $scoopImplementation
-        Assert-Equal $script:events @('push-location', 'manifest', 'checkver', 'git:add', 'git:diff', 'git:commit', 'git:push', 'pop-location', 'scoop:update') 'Scoop publishing order'
+        Assert-Equal $script:events @('push-location', 'release-metadata', 'validate-assets', 'manifest', 'checkver', 'git:add', 'git:diff', 'git:commit', 'git:push', 'pop-location', 'scoop:update') 'Scoop publishing order'
+        $script:missingScoopAsset = $true
+        $script:events = @()
+        Assert-Throws { & $scoopImplementation } '*assets missing from GitHub release*'
+        Assert-Equal $script:events @('push-location', 'release-metadata', 'validate-assets', 'pop-location') 'Missing asset stops before manifest changes, checkver, Git, and installation'
+        $script:missingScoopAsset = $false
         $script:hasChanges = $false
         $script:events = @()
         & $scoopImplementation

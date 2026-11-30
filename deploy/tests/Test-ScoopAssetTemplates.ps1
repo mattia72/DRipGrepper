@@ -5,7 +5,7 @@ $tokens = $null
 $parseErrors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($deployScript, [ref]$tokens, [ref]$parseErrors)
 if ($parseErrors.Count) { throw ($parseErrors.Message -join '; ') }
-foreach ($name in 'Test-DelphiDeploymentEnabled', 'Set-ScoopAssetTemplates') {
+foreach ($name in 'Test-DelphiDeploymentEnabled', 'Set-ScoopAssetTemplates', 'Assert-ScoopReleaseAssets') {
     $definition = $ast.Find({
         param($node)
         $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
@@ -44,6 +44,17 @@ try {
         persist = 'DRipGrepper.ini'
     } | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $manifestPath
 
+    $completeRelease = [pscustomobject]@{
+        tag_name = 'v5.1.0-beta'
+        assets = @(
+            @{ name = 'DRipGrepper.x64.v5.1.0.480-beta.zip' }
+            @{ name = 'DRipGrepper.x86.v5.1.0.480-beta.zip' }
+            @{ name = 'DRipExtension.Dll.x86.Delphi11.v5.1.0.476-beta.zip' }
+        )
+    }
+    Assert-ScoopReleaseAssets -ManifestPath $manifestPath -Release $completeRelease
+    Write-Host 'PASS: Complete release passes validation without requiring paused Delphi 12 assets'
+
     Set-ScoopAssetTemplates -ManifestPath $manifestPath
     $firstResult = Get-Content -LiteralPath $manifestPath -Raw
     Set-ScoopAssetTemplates -ManifestPath $manifestPath
@@ -54,6 +65,37 @@ try {
     Assert-Equal $manifest.architecture.'64bit'.url.Count 2 'Remove obsolete installation URLs'
     Assert-Equal $manifest.architecture.'64bit'.hash @('old-app-hash', 'old-dll-hash') 'Keep hashes aligned with retained URLs'
     Assert-Equal $manifest.checkver.jsonpath $null 'Remove tag-only version extraction'
+
+    $incompleteRelease = [pscustomobject]@{
+        tag_name = 'v5.1.0-beta'
+        assets = @(
+            @{ name = 'DRipGrepper.x64.v5.1.0.480-beta.zip' }
+            @{ name = 'DRipExtension.Dll.x86.Delphi13.v5.1.0.476-beta.zip' }
+        )
+    }
+    $output = @(& {
+        try { Assert-ScoopReleaseAssets -ManifestPath $manifestPath -Release $incompleteRelease } catch {
+            $_.Exception.Message
+        }
+    } 6>&1)
+    $lines = @($output | Where-Object { $_ -is [System.Management.Automation.InformationRecord] } |
+        ForEach-Object { $_.MessageData.Message })
+    $details = $lines -join "`n"
+    Assert-Equal $output[-1] 'Scoop deployment stopped: required release assets are missing.' 'Exception stays short and on one line'
+    Assert-Equal ($details -like '*missing from GitHub release v5.1.0-beta*') $true 'Alert names the release'
+    Assert-Equal ($lines -contains 'Missing assets:') $true 'Missing assets have a separate heading'
+    Assert-Equal ($lines -contains '  - DRipGrepper.x86.v*.zip') $true 'Missing standalone architecture has its own line'
+    Assert-Equal @($lines | Where-Object { $_ -ceq '  - DRipExtension.Dll.x86.Delphi11.v*.zip' }).Count 1 'Shared missing DLL is reported once'
+    Assert-Equal ($lines -contains 'Available assets:') $true 'Available assets have a separate heading'
+    Assert-Equal ($lines -contains '  - DRipExtension.Dll.x86.Delphi13.v5.1.0.476-beta.zip') $true 'Available DLL has its own line'
+    Assert-Equal ($details -like '*Upload the missing archives or update the required assets*') $true 'Alert explains how to resolve the mismatch'
+    Assert-Equal (Get-Content -LiteralPath $manifestPath -Raw) $firstResult 'Validation preserves the manifest'
+    $message = ''
+    try { Assert-ScoopReleaseAssets -ManifestPath $manifestPath -Release $null } catch {
+        $message = $_.Exception.Message
+    }
+    Assert-Equal $message 'No published GitHub release found. Scoop deployment stopped.' 'No published release fails clearly'
+    Write-Host 'PASS: Missing assets are reported together with available assets and recovery instructions'
 
     function Get-ResolvedAssets([string[]]$Names, [string]$Tag) {
         $assets = @($Names | ForEach-Object { @{ name = $_; browser_download_url = "$baseUrl/$Tag/$_" } })

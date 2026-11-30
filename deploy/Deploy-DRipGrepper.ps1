@@ -893,6 +893,60 @@ function Set-ScoopAssetTemplates {
     $manifest | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $ManifestPath -Encoding utf8NoBOM
 }
 
+function Assert-ScoopReleaseAssets {
+    param (
+        [string]$ManifestPath,
+        [object]$Release
+    )
+
+    if (-not $Release) {
+        throw 'No published GitHub release found. Scoop deployment stopped.'
+    }
+
+    $manifest = Get-Content -LiteralPath $ManifestPath -Raw | ConvertFrom-Json
+    $requiredFamilies = [ordered]@{}
+    foreach ($architecture in $manifest.autoupdate.architecture.PSObject.Properties) {
+        foreach ($url in $manifest.architecture.($architecture.Name).url) {
+            if (-not (Test-DelphiDeploymentEnabled -Name (Split-Path $url -Leaf))) {
+                continue
+            }
+            if ($url -notmatch '/(?<Family>DRipGrepper\.(?:x86|x64)|DRipExtension\.(?:Dll|Bpl)\.(?:x86|x64)\.Delphi\d+(?:\.\d+)?)\.v?[^/]+\.zip$') {
+                throw "Cannot determine Scoop asset family from $url"
+            }
+            $requiredFamilies[$matches.Family] = $true
+        }
+    }
+
+    $assetNames = @($Release.assets | ForEach-Object { $_.name })
+    $missing = @(foreach ($family in $requiredFamilies.Keys) {
+        $pattern = '^' + [regex]::Escape($family) + '\.v?\d+\.\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.-]+)?\.zip$'
+        if (-not ($assetNames -match $pattern)) {
+            "$family.v*.zip"
+        }
+    })
+    if ($missing.Count -gt 0) {
+        # PowerShell's error formatter collapses multiline exception messages.
+        # Print the details separately so each asset stays on its own line.
+        Write-Host
+        Write-Host "Scoop manifest requires assets missing from GitHub release $($Release.tag_name)." -ForegroundColor Red
+        Write-Host 'Missing assets:' -ForegroundColor Yellow
+        foreach ($name in $missing) { Write-Host "  - $name" -ForegroundColor Yellow }
+        Write-Host
+        Write-Host 'Available assets:'
+        if ($assetNames.Count) {
+            foreach ($name in $assetNames) { Write-Host "  - $name" }
+        }
+        else {
+            Write-Host '  (none)'
+        }
+        Write-Host
+        Write-Host 'Upload the missing archives or update the required assets in:'
+        Write-Host '  bucket/dripgrepper.json'
+        Write-Host 'Then retry the deployment.'
+        throw 'Scoop deployment stopped: required release assets are missing.'
+    }
+}
+
 function Update-ScoopManifest {
 
     if ($DryRun) {
@@ -902,6 +956,10 @@ function Update-ScoopManifest {
 
     Push-Location $env:SCOOP\buckets\my-scoop
     try {
+        # Validate the same first non-draft release used by Scoop's checkver script.
+        $releases = Invoke-RestMethod -Uri $global:Url -Headers $global:headers
+        $release = $releases | Where-Object { -not $_.draft } | Select-Object -First 1
+        Assert-ScoopReleaseAssets -ManifestPath '.\bucket\dripgrepper.json' -Release $release
         Clear-ScoopTokenEnvironment
         Set-ScoopAssetTemplates -ManifestPath '.\bucket\dripgrepper.json'
         .\bin\checkver.ps1 dripgrepper -ForceUpdate -ThrowError
