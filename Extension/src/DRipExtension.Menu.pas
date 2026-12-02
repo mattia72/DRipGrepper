@@ -10,11 +10,9 @@ uses
 	RipGrepper.Settings.ExtensionSettings,
 	RipGrepper.Settings.RipGrepperSettings,
 	ArrayEx,
-	Vcl.Controls,
-	Spring;
+	Vcl.Controls;
 
 type
-	// {$DEFINE IMAGELIST_WORKAROUND_DELPHI12} // doesn't work as expected
 	TDripExtensionMenu = class(TObject)
 		const
 			DRIP_EXTENSIONS = 'DRipExtensions';
@@ -36,23 +34,16 @@ type
 			class var FSettings : TRipGrepperSettings;
 			class var FActions : TArrayEx<TAction>;
 			class var FDripExtensionsMenuItems : TArrayEx<TMenuItem>;
-			class constructor Create;
 			class destructor Destroy;
-			{$IFDEF IMAGELIST_WORKAROUND_DELPHI12}
-			class var FTempImageList : TImageList;
-			class function addToTempImageList(const _resourceName : string) : Integer;
-			class function addToIdeImageList() : Integer; overload;
-			{$ENDIF}
 			class procedure doDripGrepperMenuClick(Sender : TObject);
 			class procedure doOpenWithMenuClick(Sender : TObject);
 			class procedure doSettingsMenuClick(Sender : TObject);
 			class procedure dripMenuClick(Sender : TObject);
-			class procedure removeExtensionMenu();
 			class procedure showDripGrepperForm();
 			class procedure showSettingsForm();
-			class function createActions(_extSettings : TRipGrepperExtensionSettings) : TArrayEx<TAction>;
+			class function createActions() : TArrayEx<TAction>;
+			class procedure updateShortcuts(_extSettings : TRipGrepperExtensionSettings);
 			class function createMenuFromActions(_actions : TArrayEx<TAction>) : TArrayEx<TMenuItem>;
-			class procedure addActionsToIdeToolbar(_actions : TArrayEx<TAction>);
 			class procedure insertIntoToolsMenu(_submenu : TMenuItem);
 			class function addToImageList(const _resourceName : string) : Integer;
 			class procedure enableMenuItem(const _sName : string; const _bEnabled : Boolean);
@@ -60,6 +51,7 @@ type
 
 		public
 			class procedure CreateMenu(const _sMenuText : string; settings : TRipGrepperSettings);
+			class procedure DestroyMenu();
 	end;
 
 implementation
@@ -74,29 +66,17 @@ uses
 	RipGrepper.OpenWith,
 	DripExtension.UI.DockableForm,
 	RipGrepper.UI.Settings.ConfigForm,
-	ToolsAPI,
-	System.Generics.Defaults;
+	ToolsAPI;
 
 var
 	G_DripMenu : TMenuItem;
-
-class constructor TDripExtensionMenu.Create;
-begin
-	inherited;
-	{$IFDEF IMAGELIST_WORKAROUND_DELPHI12}
-	FTempImageList := TImageList.Create(nil);
-	{$ENDIF}
-end;
 
 class destructor TDripExtensionMenu.Destroy;
 var
 	dbgMsg : TDebugMsgBeginEnd;
 begin
 	dbgMsg := TDebugMsgBeginEnd.New('TDripExtensionMenu.Destroy');
-	FreeAndNil(G_DripMenu);
-	{$IFDEF IMAGELIST_WORKAROUND_DELPHI12}
-	FTempImageList.Free;
-	{$ENDIF}
+	DestroyMenu();
 	inherited;
 end;
 
@@ -120,12 +100,12 @@ begin
 
 		dbgMsg.MsgFmt('Loaded bitmap %s: %dx%d, TransparentColor: %d', [_resourceName, IconBmp.Width, IconBmp.Height, TranspColor]);
 
-		// Create a unique identifier to avoid conflicts - use simple counter approach
 		UniqueIdent := 'DRipExtension_' + _resourceName;
 
-		// Add directly to IDE image list with unique identifier
+		// AddMasked can return incorrect images in the toolbar customizer on modern IDEs.
+		// AddImage registers the bitmap by name in the IDE's DPI-aware image collection.
 		if Supports(BorlandIDEServices, INTAServices, Services) then begin
-			Result := Services.AddMasked(IconBmp, TranspColor, UniqueIdent);
+			Result := Services.AddImage(UniqueIdent, TGraphicArray.Create(IconBmp));
 			dbgMsg.MsgFmt('Added %s to IDE ImageList with identifier %s, got index %d', [_resourceName, UniqueIdent, Result]);
 		end else begin
 			Result := -1;
@@ -143,16 +123,21 @@ var
 begin
 	dbgMsg := TDebugMsgBeginEnd.New('TDripExtensionMenu.CreateMenu');
 
-	// Always remove existing menu first
-	removeExtensionMenu();
-
 	FSettings := settings;
 	extSettings := settings.SearchFormSettings.ExtensionSettings;
 	extSettings.ReadFile();
 	extSettings.LoadFromDict();
 
-	// Create new actions (arrays are now empty after removeExtensionMenu)
-	FActions := createActions(extSettings);
+	// Toolbar buttons retain action references. Keep these objects (and their names)
+	// for the whole wizard lifetime, including when settings are applied.
+	if FActions.Count = 0 then
+		FActions := createActions();
+	updateShortcuts(extSettings);
+
+	if Assigned(G_DripMenu) then begin
+		G_DripMenu.Caption := _sMenuText;
+		Exit;
+	end;
 
 	// Create new menu items from actions
 	FDripExtensionsMenuItems := createMenuFromActions(FActions);
@@ -163,9 +148,6 @@ begin
 	dbgMsg.MsgFmt('G_DripMenu Name %s ImageIndex %d', [G_DripMenu.Name, G_DripMenu.ImageIndex]);
 	G_DripMenu.OnClick := dripMenuClick;
 	insertIntoToolsMenu(G_DripMenu);
-
-	// Add actions to IDE toolbar
-	addActionsToIdeToolbar(FActions);
 end;
 
 class procedure TDripExtensionMenu.doDripGrepperMenuClick(Sender : TObject);
@@ -214,17 +196,18 @@ begin
 	enableMenuItem(DRIP_MENUITEM_SETTINGS_NAME, True);
 end;
 
-class procedure TDripExtensionMenu.removeExtensionMenu();
+class procedure TDripExtensionMenu.DestroyMenu();
 var
-	toolsMenu : TMenuItem;
-	dripMenuItem : TMenuItem;
 	action : TAction;
-	menuItem : TMenuItem;
 begin
 	var
-	dbgMsg := TDebugMsgBeginEnd.New('TDripExtensionMenu.removeExtensionMenu');
+	dbgMsg := TDebugMsgBeginEnd.New('TDripExtensionMenu.DestroyMenu');
 
-	// Remove existing actions first
+	// The submenu owns its child menu items and removes itself from its parent.
+	FreeAndNil(G_DripMenu);
+	FDripExtensionsMenuItems.Clear;
+
+	// Detach toolbar clients before the DLL and its event handlers are unloaded.
 	for action in FActions do begin
 		if Assigned(action) then begin
 			dbgMsg.MsgFmt('Removing action %s', [action.Name]);
@@ -232,30 +215,7 @@ begin
 		end;
 	end;
 	FActions.Clear;
-
-	// Remove existing menu items
-	for menuItem in FDripExtensionsMenuItems do begin
-		if Assigned(menuItem) then begin
-			dbgMsg.MsgFmt('Removing menu item %s', [menuItem.Name]);
-			menuItem.Free;
-		end;
-	end;
-	FDripExtensionsMenuItems.Clear;
-
-	// Remove from Tools menu
-	toolsMenu := IOTAUtils.FindInMainMenu(IDE_TOOLSMENU);
-	if toolsMenu <> nil then begin
-		dripMenuItem := IOTAUtils.FindInMenu(toolsMenu, DRIP_MENUITEM_NAME);
-		if dripMenuItem <> nil then begin
-			dbgMsg.Msg('remove - ' + dripMenuItem.Caption);
-			toolsMenu.Remove(dripMenuItem);
-			// Don't free here - it will be freed when G_DripMenu is freed
-		end else begin
-			dbgMsg.ErrorMsg(DRIP_MENUITEM_NAME + ' not found.');
-		end;
-	end else begin
-		dbgMsg.ErrorMsg(IDE_TOOLSMENU + ' not found.');
-	end;
+	FSettings := nil;
 end;
 
 class procedure TDripExtensionMenu.showDripGrepperForm();
@@ -276,48 +236,60 @@ begin
 	end;
 end;
 
-class function TDripExtensionMenu.createActions(_extSettings : TRipGrepperExtensionSettings) : TArrayEx<TAction>;
+class function TDripExtensionMenu.createActions() : TArrayEx<TAction>;
 var
 	action : TAction;
+	services : INTAServices;
 begin
 	var
 	dbgMsg := TDebugMsgBeginEnd.New('TDripExtensionMenu.createActions');
+	services := BorlandIDEServices as INTAServices;
 
 	// Create Open With action
 	action := TAction.Create(Application.MainForm);
 	action.Name := ACTION_PREFIX + 'OpenWith' + ACTION_POSTFIX;
+	action.ActionList := services.ActionList;
 	action.Caption := 'Open With';
 	action.Hint := 'Open With';
 	action.Category := 'DRipExtensions';
-	action.ShortCut := TextToShortcut(_extSettings.OpenWithShortcut);
 	action.OnExecute := doOpenWithMenuClick;
 	action.ImageIndex := addToImageList('openwith_icon');
+	action.ImageName := 'DRipExtension_openwith_icon';
 	Result.Add(action);
 	dbgMsg.MsgFmt('Created Open With action with ImageIndex %d', [action.ImageIndex]);
 
 	// Create DripGrepper Search action
 	action := TAction.Create(Application.MainForm);
 	action.Name := ACTION_PREFIX + 'DRipGrepper' + ACTION_POSTFIX;
+	action.ActionList := services.ActionList;
 	action.Caption := 'Search with DRipGrepper';
 	action.Hint := 'Search with DRipGrepper';
 	action.Category := 'DRipExtensions';
-	action.ShortCut := TextToShortcut(_extSettings.SearchSelectedShortcut);
 	action.OnExecute := doDripGrepperMenuClick;
 	action.ImageIndex := addToImageList('dripgrepper_icon');
+	action.ImageName := 'DRipExtension_dripgrepper_icon';
 	Result.Add(action);
 	dbgMsg.MsgFmt('Created Search action with ImageIndex %d', [action.ImageIndex]);
 
 	// Create Settings action
 	action := TAction.Create(Application.MainForm);
 	action.Name := ACTION_PREFIX + 'Settings' + ACTION_POSTFIX;
+	action.ActionList := services.ActionList;
 	action.Caption := 'Settings';
 	action.Hint := 'DRipExtensions Settings...';
 	action.Category := 'DRipExtensions';
-	action.ShortCut := TextToShortcut(_extSettings.SettingsShortcut);
 	action.OnExecute := doSettingsMenuClick;
 	action.ImageIndex := addToImageList('settings_icon');
+	action.ImageName := 'DRipExtension_settings_icon';
 	Result.Add(action);
 	dbgMsg.MsgFmt('Created Settings action with ImageIndex %d', [action.ImageIndex]);
+end;
+
+class procedure TDripExtensionMenu.updateShortcuts(_extSettings : TRipGrepperExtensionSettings);
+begin
+	FActions[0].ShortCut := TextToShortcut(_extSettings.OpenWithShortcut);
+	FActions[1].ShortCut := TextToShortcut(_extSettings.SearchSelectedShortcut);
+	FActions[2].ShortCut := TextToShortcut(_extSettings.SettingsShortcut);
 end;
 
 class function TDripExtensionMenu.createMenuFromActions(_actions : TArrayEx<TAction>) : TArrayEx<TMenuItem>;
@@ -334,11 +306,8 @@ begin
 		// Create menu item from action
 		menuItem := TMenuItem.Create(Application.MainForm);
 		menuItem.Name := string(action.Name).Replace(ACTION_POSTFIX, MENUITEM_POSTFIX);
-		menuItem.Caption := action.Caption;
-		menuItem.Hint := action.Hint;
-		menuItem.ShortCut := action.ShortCut;
-		menuItem.ImageIndex := action.ImageIndex;
-		menuItem.OnClick := action.OnExecute;
+		// The IDE toolbar customizer needs the menu's action, not a copied OnClick.
+		menuItem.Action := action;
 
 		Result.Add(menuItem);
 		dbgMsg.MsgFmt('Created menu item %s with ImageIndex %d', [menuItem.Caption, menuItem.ImageIndex]);
@@ -351,36 +320,6 @@ begin
 	end;
 end;
 
-class procedure TDripExtensionMenu.addActionsToIdeToolbar(_actions : TArrayEx<TAction>);
-var
-	NTAServices : INTAServices;
-	actionList : TCustomActionList;
-	action : TAction;
-begin
-	var
-	dbgMsg := TDebugMsgBeginEnd.New('TDripExtensionMenu.addActionsToIdeToolbar');
-
-	// Get IDE services for toolbar integration
-	if Supports(BorlandIDEServices, INTAServices, NTAServices) then begin
-		actionList := NTAServices.actionList;
-		dbgMsg.Msg('Got IDE actionList');
-		try
-			for var i := 0 to _actions.Count - 1 do begin
-				action := _actions[i];
-				action.actionList := actionList;
-				dbgMsg.MsgFmt('Added %s to IDE actionList with ImageIndex %d', [action.Caption, action.ImageIndex]);
-			end;
-
-			dbgMsg.Msg('All actions added to IDE - they should now appear in Tools > Customize');
-		except
-			on E : Exception do
-				dbgMsg.ErrorMsg('Exception adding actions: ' + E.Message);
-		end;
-	end else begin
-		dbgMsg.ErrorMsg('Could not get INTAServices - toolbar integration not available');
-	end;
-end;
-
 class procedure TDripExtensionMenu.enableMenuItem(const _sName : string; const _bEnabled : Boolean);
 var
 	idx : integer;
@@ -389,7 +328,7 @@ begin
 	dbgMsg := TDebugMsgBeginEnd.New('TDripExtensionMenu.enableMenuItem');
 
 	idx := getMenuItemIdxByName(_sName);
-	if idx < FDripExtensionsMenuItems.Count then begin
+	if (idx >= 0) and (idx < FDripExtensionsMenuItems.Count) then begin
 		FDripExtensionsMenuItems[idx].Enabled := _bEnabled;
 		dbgMsg.MsgFmt('%s idx=%d img=%d enabled=%s',
 			{ } [FDripExtensionsMenuItems[idx].Caption, idx, FDripExtensionsMenuItems[idx].ImageIndex, BoolToStr(_bEnabled, True)]);
@@ -414,50 +353,6 @@ begin
 	end;
 	dbgMsg.MsgFmtIf(Result = -1, 'Item %s not found, Result := %d', [_sName, Result]);
 end;
-
-{$IFDEF IMAGELIST_WORKAROUND_DELPHI12}
-
-class function TDripExtensionMenu.addToIdeImageList() : Integer;
-var
-	Services : INTAServices;
-begin
-	var
-	dbgMsg := TDebugMsgBeginEnd.New('TDripExtensionMenu.addToIdeImageList');
-	// Add directly to IDE image list with unique identifier
-	if Supports(BorlandIDEServices, INTAServices, Services) then begin
-		// This is a workaround for a bug in the Delphi 12 INTAServices.AddMasked OTAPI
-		// Icons must be added to IDE image list separately from action creation
-
-		Result := Services.AddImages(FTempImageList, DRIP_EXTENSIONS);
-		dbgMsg.MsgFmt('FTempImageList added to IDE ImageList, got index %d', [Result]);
-	end else begin
-		Result := -1;
-		dbgMsg.ErrorMsg('Could not get INTAServices');
-	end;
-end;
-
-class function TDripExtensionMenu.addToTempImageList(const _resourceName : string) : Integer;
-var
-	iconBmp : IShared<TBitmap>;
-	dbgMsg : TDebugMsgBeginEnd;
-	transpColor : TColor;
-begin
-	dbgMsg := TDebugMsgBeginEnd.New('TDripExtensionMenu.addToImageList');
-	iconBmp := Shared.Make<TBitmap>();
-
-	iconBmp.LoadFromResourceName(hInstance, _resourceName);
-
-	// Force transparent color to be the bottom-left pixel (standard approach)
-	transpColor := iconBmp.Canvas.Pixels[0, iconBmp.Height - 1];
-	iconBmp.TransparentColor := transpColor;
-	iconBmp.Transparent := True;
-
-	dbgMsg.MsgFmt('Loaded bitmap %s: %dx%d, TransparentColor: %d', [_resourceName, iconBmp.Width, iconBmp.Height, transpColor]);
-
-	Result := FTempImageList.AddMasked(iconBmp, transpColor);
-	dbgMsg.MsgFmt('Added %s to IDE ImageList, got index %d', [_resourceName, Result]);
-end;
-{$ENDIF}
 
 class procedure TDripExtensionMenu.insertIntoToolsMenu(_submenu : TMenuItem);
 var

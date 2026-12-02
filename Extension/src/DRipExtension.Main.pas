@@ -128,6 +128,7 @@ begin
 	// TMessageHookNotifier.UnregisterNotifier();
 	// TCompileNotifier.UnregisterNotifier();
 	TIDEContextNotifier.UnregisterNotifier();
+	TDripExtensionMenu.DestroyMenu();
 	RemovePluginInfo;
 	TRipGrepperDockableForm.DestroyInstance;
 	inherited;
