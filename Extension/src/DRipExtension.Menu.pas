@@ -37,6 +37,7 @@ type
 			class destructor Destroy;
 			class procedure doDripGrepperMenuClick(Sender : TObject);
 			class procedure doOpenWithMenuClick(Sender : TObject);
+			class procedure doOpenWithActionUpdate(Sender : TObject);
 			class procedure doSettingsMenuClick(Sender : TObject);
 			class procedure dripMenuClick(Sender : TObject);
 			class procedure showDripGrepperForm();
@@ -236,17 +237,25 @@ begin
 	showSettingsForm;
 end;
 
-class procedure TDripExtensionMenu.dripMenuClick(Sender : TObject);
+class procedure TDripExtensionMenu.doOpenWithActionUpdate(Sender : TObject);
 var
-	projPathGetter : IDelphiIDEContext;
+	editBuffer : IOTAEditBuffer;
+begin
+	// A project module can remain current after its last editor tab is closed.
+	// Require an open editor view, rather than a filename from the current module.
+	editBuffer := IOTAUtils.GxOtaGetTopMostEditBuffer;
+	TAction(Sender).Enabled := Assigned(editBuffer) and (editBuffer.EditViewCount > 0) and (editBuffer.FileName <> '');
+end;
+
+class procedure TDripExtensionMenu.dripMenuClick(Sender : TObject);
 begin
 	var
 	dbgMsg := TDebugMsgBeginEnd.New('TDripExtensionMenu.dripMenuClick');
 
 	enableMenuItem(DRIP_MENUITEM_DRIPGREPPER_NAME, Assigned(IOTAUtils.GxOtaGetCurrentProject()));
 
-	projPathGetter := TDelphiIDEContextProvider.Create();
-	enableMenuItem(DRIP_MENUITEM_OPENWITH_NAME, not projPathGetter.GetCurrentSourceFile.IsEmpty);
+	// Update the shared action so the menu and toolbar always use the same state.
+	FActions[0].Update();
 
 	// Settings menu item is always enabled
 	enableMenuItem(DRIP_MENUITEM_SETTINGS_NAME, True);
@@ -309,6 +318,8 @@ begin
 	action.Hint := 'Open With';
 	action.Category := 'DRipExtensions';
 	action.OnExecute := doOpenWithMenuClick;
+	action.OnUpdate := doOpenWithActionUpdate;
+	doOpenWithActionUpdate(action);
 	Result.Add(action);
 	dbgMsg.Msg('Created Open With action');
 
