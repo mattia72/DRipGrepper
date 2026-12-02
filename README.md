@@ -5,7 +5,7 @@
 [![Gitter][chat-img]][chat]
 
 [chat-img]:
-  https://img.shields.io/badge/Gitter-Join_the_EditorConfig_VSCode_chat-brightgreen.png?style=flat-square
+  https://img.shields.io/badge/Gitter-Join_the_DRipGrepper_chat-brightgreen.png?style=flat-square
 [chat]: 
   https://matrix.to/#/#DripGrepper:gitter.im
 
