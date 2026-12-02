@@ -7,7 +7,7 @@
 [chat-img]:
   https://img.shields.io/badge/Gitter-Join_the_DRipGrepper_chat-brightgreen.png?style=flat-square
 [chat]: 
-  https://matrix.to/#/#DripGrepper:gitter.im
+  https://gitter.im/mattia72/DripGrepper
 
 A powerful [ripgrep](https://github.com/BurntSushi/ripgrep) GUI written in Delphi Pascal, featuring both a standalone application and Delphi IDE extension for fast text searching across files.
 
