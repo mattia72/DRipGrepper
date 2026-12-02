@@ -1,7 +1,6 @@
 object SVGIconDataModule: TSVGIconDataModule
-  Height = 313
-  Width = 500
-  PixelsPerInch = 120
+  Height = 250
+  Width = 400
   object SVGIconImageCollection1: TSVGIconImageCollection
     SVGIconItems = <
       item
@@ -839,6 +838,30 @@ object SVGIconDataModule: TSVGIconDataModule
           '10H2.00024ZM2.00024 6H14.0002V7H2.00024V6ZM14.0002 3V4H2.00024V3' +
           'H14.0002Z" fill="#424242"/>'#13#10'<path d="M2.00024 12V13H14.0002V12H' +
           '2.00024Z" fill="#424242"/>'#13#10'</svg>'#13#10
+      end
+      item
+        IconName = 'icon-info-statusbar'
+        SVGText = 
+          '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.' +
+          'w3.org/1999/xlink" version="1.1" width="256" height="256" viewBo' +
+          'x="0 0 256 256" xml:space="preserve">'#10'<g style="stroke: none; st' +
+          'roke-width: 0; stroke-dasharray: none; stroke-linecap: butt; str' +
+          'oke-linejoin: miter; stroke-miterlimit: 10; fill: none; fill-rul' +
+          'e: nonzero; opacity: 1;" transform="translate(1.4065934065934016' +
+          ' 1.4065934065934016) scale(2.81 2.81)">'#10#9'<path d="M 49.083 71.48' +
+          '9 l 5.776 -21.96 l 4.186 -15.247 c 3.497 -16.18 -32.704 -2.439 -' +
+          '38.002 1.695 l 0.425 4.853 c 4.824 -3.395 23.091 -7.744 19.449 4' +
+          '.275 l -1.634 6.135 l 0 0 l -8.329 31.071 c -3.497 16.18 32.704 ' +
+          '2.439 38.002 -1.695 l -0.425 -4.853 C 63.708 79.159 45.441 83.50' +
+          '8 49.083 71.489 z" style="stroke: none; stroke-width: 1; stroke-' +
+          'dasharray: none; stroke-linecap: butt; stroke-linejoin: miter; s' +
+          'troke-miterlimit: 10; fill: rgb(0,0,0); fill-rule: nonzero; opac' +
+          'ity: 1;" transform=" matrix(1 0 0 1 0 0) " stroke-linecap="round' +
+          '"/>'#10#9'<circle cx="53.871" cy="11.201" r="11.201" style="stroke: n' +
+          'one; stroke-width: 1; stroke-dasharray: none; stroke-linecap: bu' +
+          'tt; stroke-linejoin: miter; stroke-miterlimit: 10; fill: rgb(0,0' +
+          ',0); fill-rule: nonzero; opacity: 1;" transform="  matrix(1 0 0 ' +
+          '1 0 0) "/>'#10'</g>'#10'</svg>'
       end>
   end
 end

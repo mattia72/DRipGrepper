@@ -269,6 +269,24 @@ const
 constructor TRipGrepperTopFrame.Create(AOwner : TComponent);
 begin
 	inherited Create(AOwner);
+	{ The color must be set before the list builds its images (first use, e.g. AddDisabledIconVariant), }
+	{ a later change doesn't reach the already built images. The frame is recreated on theme change. }
+	SvgImgLstTopFrame.FixedColor := TDarkModeHelper.GetIconColor();
+	{ The shared items cache their rendered bitmaps, so the color of the list alone is not enough after a theme }
+	{ change: the images rendered for the previous theme would be reused. Changing the color of the items }
+	{ invalidates that cache. Items with 'icon-' prefix have their own fixed color. }
+	if Assigned(SVGIconDataModule) then begin
+		var
+		items := SVGIconDataModule.SVGIconImageCollection1.SVGIconItems;
+		for var i : Integer := 0 to items.Count - 1 do begin
+			if not items[i].IconName.StartsWith('icon-') then begin
+				items[i].FixedColor := SvgImgLstTopFrame.FixedColor;
+			end;
+		end;
+	end;
+	TDebugUtils.MsgFmt('TRipGrepperTopFrame.Create: icon color %s, theme "%s", mode %d, IDE window color $%.6x',
+		{ } [ColorToString(SvgImgLstTopFrame.FixedColor), TDarkModeHelper.GetActualThemeName(),
+		{ } Ord(TDarkModeHelper.GetActualThemeMode()), Integer(TDarkModeHelper.GetIdeSystemColor(clWindow))]);
 	FDpiScaler := TRipGrepperDpiScaler.Create(self, False);
 	TopFrame := self;
 	FGuiReplaceModes := []; // [EGuiReplaceMode.grmEditEnabled];

@@ -63,6 +63,8 @@ type
 			// IDE theme color in the extension, the unchanged system color in the standalone app
 			class function GetIdeOrSystemColor(const _color : TColor) : TColor;
 			class function GetIdeStyleColor(const _styleColor : TStyleColor) : TColor;
+			// Color of the monochrome SVG icons: light gray on dark, black on light themes
+			class function GetIconColor() : TColor;
 			class function GetThemedTextColor : TColor;
 			class function GetThemeNameByMode(const _tm : EThemeMode) : string;
 			// Checks the Windows registry to see if Windows Dark Mode is enabled
@@ -211,6 +213,24 @@ begin
 	end else begin
 		OutputDebugString(PChar(FNAME + ': Mode: System'));
 	end;;
+end;
+
+class function TDarkModeHelper.GetIconColor() : TColor;
+begin
+	Result := clBlack;
+	case GetActualThemeMode of
+		tmDark : begin
+			Result := TColor($00A0A0A0);
+		end;
+		tmSystem : begin
+			{ Unknown theme name, e.g. a custom IDE theme: decide by the brightness of the window color }
+			var
+			rgb := ColorToRGB(GetIdeOrSystemColor(clWindow));
+			if (GetRValue(rgb) + GetGValue(rgb) + GetBValue(rgb)) div 3 < 128 then begin
+				Result := TColor($00A0A0A0);
+			end;
+		end;
+	end;
 end;
 
 class function TDarkModeHelper.GetIdeSystemColor(const _color : TColor) : TColor;

@@ -20,6 +20,7 @@ uses
 	System.Math,
 	System.UITypes,
 	System.ImageList,
+	SVGIconVirtualImageList,
 	Vcl.ImgList;
 
 type
@@ -37,6 +38,8 @@ type
 		procedure Timer1Timer(Sender : TObject);
 
 		private
+			FInfoImageIdx : Integer;
+			FInfoImages : TSVGIconVirtualImageList;
 			FIsInitialized : Boolean;
 			FSpinnerFrame : Integer;
 			FStatusBarMessage : string;
@@ -45,6 +48,7 @@ type
 			function GetIsInitialized() : Boolean;
 			function IsPanelInfoClicked : Boolean;
 			procedure DrawStatusPanel(ACanvas : TCanvas; const ARect : TRect);
+			procedure createInfoImages();
 			procedure ShowAboutDialog;
 			procedure SetRunningStatus;
 			procedure SetStatusBarMsgElapsedTime;
@@ -75,7 +79,8 @@ uses
 	System.StrUtils,
 	RipGrepper.Tools.DebugUtils,
 	RipGrepper.Tools.ReleaseUtils,
-	RipGrepper.Helper.UI.DarkMode;
+	RipGrepper.Helper.UI.DarkMode,
+	RipGrepper.UI.SVGIconDataModule;
 
 {$R *.dfm}
 
@@ -84,6 +89,33 @@ begin
 	inherited;
 	BottomFrame := self;
 	FIsInitialized := False;
+	createInfoImages();
+end;
+
+procedure TRipGrepperBottomFrame.createInfoImages();
+const
+	INFO_ICON_NAME = 'icon-info-statusbar';
+begin
+	FInfoImageIdx := -1;
+	if not Assigned(SVGIconDataModule) then begin
+		Exit;
+	end;
+	var
+	infoItem := SVGIconDataModule.SVGIconImageCollection1.SVGIconItems.GetIconByName(INFO_ICON_NAME);
+	if not Assigned(infoItem) then begin
+		// the icon isn't in the collection (yet), ImageList1 is used as fallback
+		Exit;
+	end;
+	{ The color must be set before the list builds its images, so it is fixed here. The frame is recreated }
+	{ on theme change. The 'icon-' prefix keeps the color across TDarkModeHelper.SetIconTheme. }
+	infoItem.FixedColor := TDarkModeHelper.GetIconColor();
+
+	FInfoImages := TSVGIconVirtualImageList.Create(self);
+	FInfoImages.Width := ImageList1.Width;
+	FInfoImages.Height := ImageList1.Height;
+	FInfoImages.ImageCollection := SVGIconDataModule.SVGIconImageCollection1;
+	FInfoImages.Add(INFO_ICON_NAME, INFO_ICON_NAME);
+	FInfoImageIdx := FInfoImages.GetIndexByName(INFO_ICON_NAME);
 end;
 
 procedure TRipGrepperBottomFrame.ActionStatusBarUpdate(Sender : TObject);
@@ -308,7 +340,12 @@ begin
 		x := Rect.Left + (Rect.Width - ImageList1.Width) div 2;
 		var
 		y := Rect.Top + (Rect.Height - ImageList1.Height) div 2;
-		ImageList1.Draw(StatusBar.Canvas, x, y, 1);
+		if FInfoImageIdx >= 0 then begin
+			FInfoImages.Draw(StatusBar.Canvas, x, y, FInfoImageIdx);
+		end else begin
+			// fallback if the SVG icon isn't available
+			ImageList1.Draw(StatusBar.Canvas, x, y, 0);
+		end;
 	end;
 end;
 
