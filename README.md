@@ -2,6 +2,8 @@
 
 # :droplet: DRipGrepper
 
+[![Gitter][chat-img]][chat]
+
 A powerful [ripgrep](https://github.com/BurntSushi/ripgrep) GUI written in Delphi Pascal, featuring both a standalone application and Delphi IDE extension for fast text searching across files.
 
 ![Screenshot](./screenshots/DripGepper_Form.png)
