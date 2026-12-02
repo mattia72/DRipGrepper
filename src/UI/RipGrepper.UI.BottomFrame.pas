@@ -19,9 +19,7 @@ uses
 	RipGrepper.UI.IFrameEvents,
 	System.Math,
 	System.UITypes,
-	System.ImageList,
-	SVGIconVirtualImageList,
-	Vcl.ImgList;
+	SVGIconVirtualImageList;
 
 type
 	TRipGrepperBottomFrame = class(TFrame, IFrameEvents)
@@ -30,7 +28,6 @@ type
 		Timer1 : TTimer;
 		ActionList : TActionList;
 		ActionStatusBar : TAction;
-		ImageList1 : TImageList;
 		procedure ActionStatusBarUpdate(Sender : TObject);
 		procedure FrameResize(Sender : TObject);
 		procedure StatusBar1Click(Sender : TObject);
@@ -95,6 +92,7 @@ end;
 procedure TRipGrepperBottomFrame.createInfoImages();
 const
 	INFO_ICON_NAME = 'icon-info-statusbar';
+	INFO_ICON_SIZE = 16;
 begin
 	FInfoImageIdx := -1;
 	if not Assigned(SVGIconDataModule) then begin
@@ -103,7 +101,6 @@ begin
 	var
 	infoItem := SVGIconDataModule.SVGIconImageCollection1.SVGIconItems.GetIconByName(INFO_ICON_NAME);
 	if not Assigned(infoItem) then begin
-		// the icon isn't in the collection (yet), ImageList1 is used as fallback
 		Exit;
 	end;
 	{ The color must be set before the list builds its images, so it is fixed here. The frame is recreated }
@@ -111,8 +108,8 @@ begin
 	infoItem.FixedColor := TDarkModeHelper.GetIconColor();
 
 	FInfoImages := TSVGIconVirtualImageList.Create(self);
-	FInfoImages.Width := ImageList1.Width;
-	FInfoImages.Height := ImageList1.Height;
+	FInfoImages.Width := INFO_ICON_SIZE;
+	FInfoImages.Height := INFO_ICON_SIZE;
 	FInfoImages.ImageCollection := SVGIconDataModule.SVGIconImageCollection1;
 	FInfoImages.Add(INFO_ICON_NAME, INFO_ICON_NAME);
 	FInfoImageIdx := FInfoImages.GetIndexByName(INFO_ICON_NAME);
@@ -334,18 +331,13 @@ procedure TRipGrepperBottomFrame.StatusBar1DrawPanel(StatusBar : TStatusBar; Pan
 begin
 	if Panel = StatusBar1.Panels[PNL_STATUS_IDX] then begin
 		DrawStatusPanel(StatusBar.Canvas, Rect);
-	end else if Panel = StatusBar1.Panels[PNL_INFO_IDX] then begin
+	end else if (Panel = StatusBar1.Panels[PNL_INFO_IDX]) and (FInfoImageIdx >= 0) then begin
 		// Draw the info icon centered in the panel rect
 		var
-		x := Rect.Left + (Rect.Width - ImageList1.Width) div 2;
+		x := Rect.Left + (Rect.Width - FInfoImages.Width) div 2;
 		var
-		y := Rect.Top + (Rect.Height - ImageList1.Height) div 2;
-		if FInfoImageIdx >= 0 then begin
-			FInfoImages.Draw(StatusBar.Canvas, x, y, FInfoImageIdx);
-		end else begin
-			// fallback if the SVG icon isn't available
-			ImageList1.Draw(StatusBar.Canvas, x, y, 0);
-		end;
+		y := Rect.Top + (Rect.Height - FInfoImages.Height) div 2;
+		FInfoImages.Draw(StatusBar.Canvas, x, y, FInfoImageIdx);
 	end;
 end;
 
