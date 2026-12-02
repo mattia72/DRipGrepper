@@ -277,9 +277,9 @@ begin
 	cx := ARect.Left + spinR + 3;
 	cy := ARect.Top + ARect.Height div 2;
 
-	// Capture panel colors before changing brush
+	// Owner-drawn panels need an explicit themed text color.
 	bgColor := ColorToRGB(ACanvas.Brush.Color);
-	fgColor := ColorToRGB(ACanvas.Font.Color);
+	fgColor := ColorToRGB(TDarkModeHelper.GetThemedTextColor());
 	fgR := GetRValue(fgColor);
 	fgG := GetGValue(fgColor);
 	fgB := GetBValue(fgColor);
