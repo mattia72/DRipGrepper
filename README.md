@@ -6,7 +6,8 @@
 
 [chat-img]:
   https://img.shields.io/badge/Gitter-Join_the_EditorConfig_VSCode_chat-brightgreen.png?style=flat-square
-[chat]: https://gitter.im/editorconfig/editorconfig-vscode
+[chat]: 
+  https://matrix.to/#/#DripGrepper:gitter.im
 
 A powerful [ripgrep](https://github.com/BurntSushi/ripgrep) GUI written in Delphi Pascal, featuring both a standalone application and Delphi IDE extension for fast text searching across files.
 
