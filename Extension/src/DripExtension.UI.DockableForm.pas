@@ -198,7 +198,8 @@ uses
 	RipGrepper.Common.IOTAUtils,
 	RipGrepper.Settings.AppSettings,
 	RipGrepper.Settings.RipGrepperSettings,
-	RipGrepper.Helper.UI.DarkMode;
+	RipGrepper.Helper.UI.DarkMode,
+	DRipExtension.Menu;
 
 const
 	RECREATE_DELAY_MS = 100;
@@ -243,6 +244,7 @@ procedure TRipGrepperDockableForm.ChangedTheme;
 begin
 	var
 	dbgMsg := TDebugMsgBeginEnd.New('TRipGrepperDockableForm.ChangedTheme');
+	TDripExtensionMenu.UpdateImages();
 	// The notifier is registered at IDE start, but the frame is created only when the dockable form is first shown.
 	if not Assigned(ParentFrame) then begin
 		dbgMsg.Msg('ParentFrame not created yet, nothing to update');

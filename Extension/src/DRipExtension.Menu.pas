@@ -45,13 +45,16 @@ type
 			class procedure updateShortcuts(_extSettings : TRipGrepperExtensionSettings);
 			class function createMenuFromActions(_actions : TArrayEx<TAction>) : TArrayEx<TMenuItem>;
 			class procedure insertIntoToolsMenu(_submenu : TMenuItem);
-			class function addToImageList(const _resourceName : string) : Integer;
+			class function addToImageList(const _resourceName : string; const _iconColor : TColor) : Integer;
+			class function getImageName(const _resourceName : string; const _iconColor : TColor) : string;
+			class procedure themeBitmap(_bitmap : Vcl.Graphics.TBitmap; const _iconColor : TColor);
 			class procedure enableMenuItem(const _sName : string; const _bEnabled : Boolean);
 			class function getMenuItemIdxByName(const _sName : string) : integer;
 
 		public
 			class procedure CreateMenu(const _sMenuText : string; settings : TRipGrepperSettings);
 			class procedure DestroyMenu();
+			class procedure UpdateImages();
 	end;
 
 implementation
@@ -66,7 +69,9 @@ uses
 	RipGrepper.OpenWith,
 	DripExtension.UI.DockableForm,
 	RipGrepper.UI.Settings.ConfigForm,
-	ToolsAPI;
+	ToolsAPI,
+	Winapi.Windows,
+	RipGrepper.Helper.UI.DarkMode;
 
 var
 	G_DripMenu : TMenuItem;
@@ -80,37 +85,67 @@ begin
 	inherited;
 end;
 
-class function TDripExtensionMenu.addToImageList(const _resourceName : string) : Integer;
+class function TDripExtensionMenu.getImageName(const _resourceName : string; const _iconColor : TColor) : string;
+begin
+	// The IDE caches images by name. Keep a separate image for each theme color.
+	Result := 'DRipExtension_' + _resourceName + '_' + IntToHex(ColorToRGB(_iconColor), 6);
+end;
+
+class procedure TDripExtensionMenu.themeBitmap(_bitmap : Vcl.Graphics.TBitmap; const _iconColor : TColor);
 var
-	IconBmp : TBitmap;
+	pixel : PRGBQuad;
+	iconRGB : COLORREF;
+	alpha : Byte;
+begin
+	iconRGB := ColorToRGB(_iconColor);
+	_bitmap.PixelFormat := pf32bit;
+	// Resources are monochrome black-on-white bitmaps with no alpha channel.
+	// Convert their gray edge pixels to coverage, avoiding white halos on dark toolbars.
+	for var y := 0 to _bitmap.Height - 1 do begin
+		pixel := _bitmap.ScanLine[y];
+		for var x := 0 to _bitmap.Width - 1 do begin
+			alpha := 255 - (Integer(pixel.rgbRed) * 299 + Integer(pixel.rgbGreen) * 587 + Integer(pixel.rgbBlue) * 114) div 1000;
+			pixel.rgbRed := GetRValue(iconRGB);
+			pixel.rgbGreen := GetGValue(iconRGB);
+			pixel.rgbBlue := GetBValue(iconRGB);
+			pixel.rgbReserved := alpha;
+			Inc(pixel);
+		end;
+	end;
+	// Changing from afIgnored also premultiplies the RGB channels for the IDE's WIC images.
+	_bitmap.AlphaFormat := afPremultiplied;
+end;
+
+class function TDripExtensionMenu.addToImageList(const _resourceName : string; const _iconColor : TColor) : Integer;
+var
+	IconBmp : Vcl.Graphics.TBitmap;
 	Services : INTAServices;
 	UniqueIdent : string;
 	dbgMsg : TDebugMsgBeginEnd;
-	TranspColor : TColor;
 begin
 	dbgMsg := TDebugMsgBeginEnd.New('TDripExtensionMenu.addToImageList');
-	IconBmp := TBitmap.Create;
+	Result := -1;
+	if not Supports(BorlandIDEServices, INTAServices, Services) then begin
+		dbgMsg.ErrorMsg('Could not get INTAServices');
+		Exit;
+	end;
+
+	UniqueIdent := getImageName(_resourceName, _iconColor);
+	if Assigned(Services.ImageList) and Services.ImageList.IsImageNameAvailable then begin
+		Result := Services.ImageList.GetIndexByName(UniqueIdent);
+		if Result >= 0 then
+			Exit;
+	end;
+
+	IconBmp := Vcl.Graphics.TBitmap.Create;
 	try
 		IconBmp.LoadFromResourceName(hInstance, _resourceName);
-
-		// Force transparent color to be the bottom-left pixel (standard approach)
-		TranspColor := IconBmp.Canvas.Pixels[0, IconBmp.Height - 1];
-		IconBmp.TransparentColor := TranspColor;
-		IconBmp.Transparent := True;
-
-		dbgMsg.MsgFmt('Loaded bitmap %s: %dx%d, TransparentColor: %d', [_resourceName, IconBmp.Width, IconBmp.Height, TranspColor]);
-
-		UniqueIdent := 'DRipExtension_' + _resourceName;
+		themeBitmap(IconBmp, _iconColor);
 
 		// AddMasked can return incorrect images in the toolbar customizer on modern IDEs.
 		// AddImage registers the bitmap by name in the IDE's DPI-aware image collection.
-		if Supports(BorlandIDEServices, INTAServices, Services) then begin
-			Result := Services.AddImage(UniqueIdent, TGraphicArray.Create(IconBmp));
-			dbgMsg.MsgFmt('Added %s to IDE ImageList with identifier %s, got index %d', [_resourceName, UniqueIdent, Result]);
-		end else begin
-			Result := -1;
-			dbgMsg.ErrorMsg('Could not get INTAServices');
-		end;
+		Result := Services.AddImage(UniqueIdent, TGraphicArray.Create(IconBmp));
+		dbgMsg.MsgFmt('Added %s to IDE ImageList with identifier %s, got index %d', [_resourceName, UniqueIdent, Result]);
 	finally
 		IconBmp.Free;
 	end;
@@ -136,6 +171,7 @@ begin
 
 	if Assigned(G_DripMenu) then begin
 		G_DripMenu.Caption := _sMenuText;
+		UpdateImages();
 		Exit;
 	end;
 
@@ -144,10 +180,30 @@ begin
 
 	dbgMsg.MsgFmt('Vcl.Menus.NewSubMenu %s', [_sMenuText]);
 	G_DripMenu := Vcl.Menus.NewSubMenu(_sMenuText, 0, DRIP_MENUITEM_NAME, FDripExtensionsMenuItems.Items);
-	G_DripMenu.ImageIndex := addToImageList('splash_icon');
-	dbgMsg.MsgFmt('G_DripMenu Name %s ImageIndex %d', [G_DripMenu.Name, G_DripMenu.ImageIndex]);
 	G_DripMenu.OnClick := dripMenuClick;
 	insertIntoToolsMenu(G_DripMenu);
+	UpdateImages();
+	dbgMsg.MsgFmt('G_DripMenu Name %s ImageIndex %d', [G_DripMenu.Name, G_DripMenu.ImageIndex]);
+end;
+
+class procedure TDripExtensionMenu.UpdateImages();
+const
+	ACTION_ICONS : array [0 .. 2] of string = ('openwith_icon', 'dripgrepper_icon', 'settings_icon');
+var
+	iconColor : TColor;
+begin
+	// Theme notifications can arrive before the wizard has created its actions.
+	if FActions.Count = 0 then
+		Exit;
+	iconColor := TDarkModeHelper.GetIconColor();
+	for var i := 0 to FActions.Count - 1 do begin
+		FActions[i].ImageIndex := addToImageList(ACTION_ICONS[i], iconColor);
+		FActions[i].ImageName := getImageName(ACTION_ICONS[i], iconColor);
+	end;
+	if Assigned(G_DripMenu) then begin
+		G_DripMenu.ImageIndex := addToImageList('splash_icon', iconColor);
+		G_DripMenu.ImageName := getImageName('splash_icon', iconColor);
+	end;
 end;
 
 class procedure TDripExtensionMenu.doDripGrepperMenuClick(Sender : TObject);
@@ -253,10 +309,8 @@ begin
 	action.Hint := 'Open With';
 	action.Category := 'DRipExtensions';
 	action.OnExecute := doOpenWithMenuClick;
-	action.ImageIndex := addToImageList('openwith_icon');
-	action.ImageName := 'DRipExtension_openwith_icon';
 	Result.Add(action);
-	dbgMsg.MsgFmt('Created Open With action with ImageIndex %d', [action.ImageIndex]);
+	dbgMsg.Msg('Created Open With action');
 
 	// Create DripGrepper Search action
 	action := TAction.Create(Application.MainForm);
@@ -266,10 +320,8 @@ begin
 	action.Hint := 'Search with DRipGrepper';
 	action.Category := 'DRipExtensions';
 	action.OnExecute := doDripGrepperMenuClick;
-	action.ImageIndex := addToImageList('dripgrepper_icon');
-	action.ImageName := 'DRipExtension_dripgrepper_icon';
 	Result.Add(action);
-	dbgMsg.MsgFmt('Created Search action with ImageIndex %d', [action.ImageIndex]);
+	dbgMsg.Msg('Created Search action');
 
 	// Create Settings action
 	action := TAction.Create(Application.MainForm);
@@ -279,10 +331,8 @@ begin
 	action.Hint := 'DRipExtensions Settings...';
 	action.Category := 'DRipExtensions';
 	action.OnExecute := doSettingsMenuClick;
-	action.ImageIndex := addToImageList('settings_icon');
-	action.ImageName := 'DRipExtension_settings_icon';
 	Result.Add(action);
-	dbgMsg.MsgFmt('Created Settings action with ImageIndex %d', [action.ImageIndex]);
+	dbgMsg.Msg('Created Settings action');
 end;
 
 class procedure TDripExtensionMenu.updateShortcuts(_extSettings : TRipGrepperExtensionSettings);
