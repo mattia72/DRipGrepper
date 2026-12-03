@@ -39,6 +39,8 @@ type
 			FDockSiteWatcher : TDockSiteWatcher;
 			FFloatBounds : TRect;
 			FIsRecreating : Boolean;
+			FInitialThemePrepared : Boolean;
+			FShowSearchAfterRecreate : Boolean;
 			FWasDocked : Boolean;
 
 			class var FInstance : TRipGrepperDockableForm;
@@ -47,10 +49,11 @@ type
 			procedure createWindowWhenOldIsGone(_iAttempt : Integer);
 			procedure restoreDockState(_form : TCustomForm);
 			procedure recreateWindow();
-			procedure refreshInPlace();
+			procedure refreshInPlace(_hostForm : TCustomForm = nil);
 
 		public
 			destructor Destroy; override;
+			// Returns nil while recreation is queued; the search dialog opens when it finishes.
 			class function ShowDockableFormAndSearch : TCustomForm;
 			/// <summary>
 			/// Creates an OleDockForm container for our Frame
@@ -265,10 +268,25 @@ begin
 	end;
 end;
 
-procedure TRipGrepperDockableForm.refreshInPlace();
+procedure TRipGrepperDockableForm.refreshInPlace(_hostForm : TCustomForm);
 begin
-	ParentFrame.UpdateUIStyle();
+	if not Assigned(ParentFrame) then
+		Exit;
+	if not Assigned(_hostForm) then
+		_hostForm := GetParentForm(ParentFrame, False);
+
+	// The IDE creates the dockable host, so it has no TThemeHandler of its own.
+	// Register and theme it explicitly, including first use without a project desktop.
+	if Assigned(_hostForm) and (_hostForm <> Application.MainForm) then
+		TIDEThemeHelper.AllowThemes(TCustomFormClass(_hostForm.ClassType));
+	if Assigned(_hostForm) and (_hostForm <> Application.MainForm) then
+		TIDEThemeHelper.ApplyTheme(_hostForm);
 	TIDEThemeHelper.ApplyTheme(ParentFrame);
+	// Refresh explicit control colors after ApplyTheme has reset standard properties.
+	ParentFrame.UpdateUIStyle();
+	// ApplyTheme can reset panel backgrounds; apply the IDE palette after it.
+	TIDEThemeHelper.ApplyPanelColors(ParentFrame);
+	TIDEThemeHelper.ApplyTreeBorders(ParentFrame);
 end;
 
 procedure TRipGrepperDockableForm.recreateWindow();
@@ -399,7 +417,10 @@ begin
 						queuedMsg.ErrorMsg('Old frame is not destroyed, window is not recreated');
 					end;
 				end else begin
-					restoreDockState((BorlandIDEServices as INTAServices).CreateDockableForm(Self));
+					var newForm := (BorlandIDEServices as INTAServices).CreateDockableForm(Self);
+					refreshInPlace(newForm);
+					restoreDockState(newForm);
+					FInitialThemePrepared := True;
 				end;
 			except
 				on e : Exception do begin
@@ -407,6 +428,11 @@ begin
 				end;
 			end;
 			FIsRecreating := False;
+			if FShowSearchAfterRecreate then begin
+				FShowSearchAfterRecreate := False;
+				if Assigned(ParentFrame) and ParentFrame.IsInitialized then
+					ShowDockableFormAndSearch();
+			end;
 		end, RECREATE_DELAY_MS);
 end;
 
@@ -445,6 +471,8 @@ begin
 		TDebugUtils.DebugMessage('TRipGrepperDockableForm.FrameCreated SearchPath:' +
 			{ } ParentFrame.Settings.RipGrepParameters.SearchPath);
 	end;
+	// Also covers frames restored by the IDE while loading a saved desktop.
+	refreshInPlace();
 end;
 
 function TRipGrepperDockableForm.GetCaption : string;
@@ -524,7 +552,7 @@ begin
 
 	try
 		(BorlandIDEServices as INTAServices).UnregisterDockableForm(FInstance);
-		FInstance.Free;
+		FreeAndNil(FInstance);
 	except
 		on e : Exception do begin
 			dbgMsg.ErrorMsg(e.Message);
@@ -533,9 +561,37 @@ begin
 end;
 
 class function TRipGrepperDockableForm.ShowDockableFormAndSearch : TCustomForm;
+var
+	themingServices : IOTAIDEThemingServices;
 begin
+	Result := nil;
+	if FInstance.FIsRecreating then begin
+		// Repeated toolbar clicks share the pending search request.
+		FInstance.FShowSearchAfterRecreate := True;
+		Exit;
+	end;
+
 	Result := (BorlandIDEServices as INTAServices).CreateDockableForm(FInstance);
 	TDebugUtils.DebugMessage('TRipGrepperDockableForm.ShowDockableFormAndSearch Result.Visible=' + BoolToStr(Result.Visible, True));
+	// Apply the IDE theme before the modal search dialog starts pumping messages.
+	FInstance.refreshInPlace(Result);
+	if not FInstance.FInitialThemePrepared then begin
+		// RegisterFormClass above ran after the first host's controls were constructed.
+		// Reuse the theme-change recreation so the next host is themed from construction.
+		// Consume this once, even if closing the old window fails, to avoid a recreate loop.
+		FInstance.FInitialThemePrepared := True;
+		if Supports(BorlandIDEServices, IOTAIDEThemingServices, themingServices) and themingServices.IDEThemingEnabled and
+			(not ParentFrame.MainFrame.IsSearchRunning()) then begin
+			FInstance.FShowSearchAfterRecreate := True;
+			FInstance.recreateWindow();
+			if FInstance.FIsRecreating then begin
+				// Do not open a modal dialog on a host which is about to be destroyed.
+				Result := nil;
+				Exit;
+			end;
+			FInstance.FShowSearchAfterRecreate := False;
+		end;
+	end;
 
 	// Do search...
 	ParentFrame.TopFrame.ActionShowSearchForm.Execute;

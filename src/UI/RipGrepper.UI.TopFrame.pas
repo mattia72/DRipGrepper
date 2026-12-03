@@ -251,7 +251,7 @@ uses
 	System.SysUtils,
 	RipGrepper.UI.Settings.ConfigForm,
 	System.RegularExpressions,
-	{$IFNDEF STANDALONE}
+	{$IF IS_EXTENSION}
 	RipGrepper.Common.IOTAUtils,
 	RipGrepper.Common.IOTAFileUtils,
 	{$ENDIF}
@@ -1287,7 +1287,7 @@ begin
 		{ } [cnt.LineCount, cnt.FileCount]),
 		{ } 'Replace',
 		{ } [mbYes, mbNo]
-		{$IFNDEF STANDALONE}
+		{$IF IS_EXTENSION}
 		{ } ,
 		{ } 'Warning',
 		{ } 'The files already opened in the editor should be saved after replace.'
@@ -1440,6 +1440,18 @@ begin
 	end;
 
 	MainFrame.UpdateUIStyle(styleName);
+	{$IF IS_EXTENSION}
+	// These embedded edit controls otherwise retain the DLL's light edit style.
+	edtFilter.StyleElements := edtFilter.StyleElements - [seClient, seFont];
+	edtReplace.StyleElements := edtReplace.StyleElements - [seClient, seFont];
+	edtFilter.Font.Color := TDarkModeHelper.GetIdeOrSystemColor(clWindowText);
+	edtReplace.Font.Color := TDarkModeHelper.GetIdeOrSystemColor(clWindowText);
+	if EFilterMode.fmFilterDate in FFilterMode then
+		edtFilter.Color := TDarkModeHelper.GetIdeOrSystemColor(clBtnFace)
+	else
+		edtFilter.Color := TDarkModeHelper.GetIdeOrSystemColor(clWindow);
+	edtReplace.Color := TDarkModeHelper.GetIdeOrSystemColor(clWindow);
+	{$ENDIF}
 
 	// var
 	// propi : PPropInfo := GetPropInfo(Self, 'StyleElements');

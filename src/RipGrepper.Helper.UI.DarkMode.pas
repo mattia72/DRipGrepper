@@ -3,7 +3,8 @@ unit RipGrepper.Helper.UI.DarkMode;
 interface
 
 uses
-	{$IFNDEF STANDALONE}
+	RipGrepper.Common.Constants,
+	{$IF IS_EXTENSION}
 	ToolsAPI,
 	{$ENDIF}
 	Winapi.Windows,
@@ -87,13 +88,15 @@ type
 			property OnThemeChanged : IInvokableEvent<TNotifyEvent> read GetOnThemeChanged;
 	end;
 
-	{$IFNDEF STANDALONE}
+	{$IF IS_EXTENSION}
 
 	TIDEThemeHelper = class // TODO: separate IDE functions in another unit...
 
 		public
 			class procedure AllowThemes(_formClass : TCustomFormClass = nil);
 			class procedure ApplyTheme(_component : TComponent);
+			class procedure ApplyPanelColors(_root : TWinControl);
+			class procedure ApplyTreeBorders(_root : TWinControl);
 			class procedure RegisterNotifier(const _notifier : INTAIDEThemingServicesNotifier);
 	end;
 
@@ -102,6 +105,13 @@ type
 implementation
 
 uses
+	{$IF IS_EXTENSION}
+	VirtualTrees.StyleHooks,
+	VirtualTrees.BaseTree,
+	VirtualTrees,
+	Vcl.ExtCtrls,
+	System.Generics.Collections,
+	{$ENDIF}
 	{$IFDEF MSWINDOWS}
 	// for the pre-defined registry key constants
 	System.Win.Registry, // for the registry read access
@@ -117,6 +127,61 @@ uses
 	SVGIconImageCollection,
 	SVGIconImageList,
 	SVGIconVirtualImageList;
+
+{$IF IS_EXTENSION}
+type
+	TThemeControlAccess = class(TControl);
+	TThemeWinControlAccess = class(TWinControl);
+	TThemeVirtualTreeAccess = class(TBaseVirtualTree);
+	TIDEVirtualTreeScrollBarsHook = class(TVclStyleScrollBarsHook)
+		strict protected
+			procedure DrawBorder; override;
+		public
+			function StyleServices : TCustomStyleServices; override;
+	end;
+
+var
+	GPreviousVTStyleServices : TVTStyleServicesFunc;
+
+function getIDEVirtualTreeStyleServices(_control : TControl = nil) : TCustomStyleServices;
+var
+	themingServices : IOTAIDEThemingServices;
+begin
+	// VirtualTreeView paints itself and otherwise resolves to the DLL's system style,
+	// even after ApplyTheme has styled its dockable host and standard controls.
+	if Supports(BorlandIDEServices, IOTAIDEThemingServices, themingServices) and themingServices.IDEThemingEnabled then begin
+		Result := themingServices.StyleServices;
+		if Assigned(Result) then
+			Exit;
+	end;
+	if Assigned(GPreviousVTStyleServices) then
+		Result := GPreviousVTStyleServices(_control)
+	else
+		Result := Vcl.Themes.StyleServices(_control);
+end;
+
+function TIDEVirtualTreeScrollBarsHook.StyleServices : TCustomStyleServices;
+begin
+	// VCL scrollbar painting does not use VirtualTreeView's VTStyleServicesFunc.
+	Result := getIDEVirtualTreeStyleServices(Control);
+end;
+
+procedure TIDEVirtualTreeScrollBarsHook.DrawBorder;
+var
+	dc : HDC;
+begin
+	// Let VCL paint the scrollbar corner, then restore the tree's thin themed border.
+	inherited;
+	dc := GetWindowDC(Control.Handle);
+	if dc <> 0 then begin
+		try
+			TThemeVirtualTreeAccess(Control).OriginalWMNCPaint(dc);
+		finally
+			ReleaseDC(Control.Handle, dc);
+		end;
+	end;
+end;
+{$ENDIF}
 
 class procedure TDarkModeHelper.AllowThemes;
 begin
@@ -236,7 +301,7 @@ end;
 class function TDarkModeHelper.GetIdeSystemColor(const _color : TColor) : TColor;
 begin
 	Result := clNone;
-	{$IFNDEF STANDALONE}
+	{$IF IS_EXTENSION}
 	var
 		themingServices : IOTAIDEThemingServices;
 	if Supports(BorlandIDEServices, IOTAIDEThemingServices, ThemingServices) then begin
@@ -256,7 +321,7 @@ end;
 class function TDarkModeHelper.GetIdeStyleColor(const _styleColor : TStyleColor) : TColor;
 begin
 	Result := clNone;
-	{$IFNDEF STANDALONE}
+	{$IF IS_EXTENSION}
 	var
 		themingServices : IOTAIDEThemingServices;
 	if Supports(BorlandIDEServices, IOTAIDEThemingServices, ThemingServices) then begin
@@ -421,7 +486,7 @@ begin
 	{$ENDIF}
 end;
 
-{$IFNDEF STANDALONE}
+{$IF IS_EXTENSION}
 
 class procedure TIDEThemeHelper.AllowThemes(_formClass : TCustomFormClass = nil);
 begin
@@ -439,11 +504,37 @@ const
 	FNAME = 'TIDEThemeHelper.ApplyTheme';
 var
 	themingServices : IOTAIDEThemingServices;
+	fonts : TObjectList<TFontRecall>;
+
+	procedure preserveTreeFonts(_control : TControl);
+	begin
+		if _control is TBaseVirtualTree then begin
+			var
+			tree := TThemeVirtualTreeAccess(_control);
+			tree.ParentFont := False;
+			fonts.Add(TFontRecall.Create(tree.Font));
+			fonts.Add(TFontRecall.Create(tree.Header.Font));
+		end;
+		if _control is TWinControl then begin
+			for var i := 0 to TWinControl(_control).ControlCount - 1 do
+				preserveTreeFonts(TWinControl(_control).Controls[i]);
+		end;
+	end;
+
 begin
 	if Supports(BorlandIDEServices, IOTAIDEThemingServices, ThemingServices) then begin
 		if Assigned(_component) then begin
 			OutputDebugString(PChar(Format('%s: Component name: %s', [FNAME, _component.Name])));
-			themingServices.ApplyTheme(_component);
+			fonts := TObjectList<TFontRecall>.Create(True);
+			try
+				// Theme the colors without adopting the IDE's larger inherited UI font.
+				if _component is TControl then
+					preserveTreeFonts(TControl(_component));
+				themingServices.ApplyTheme(_component);
+			finally
+				// Each recall restores the original font family, size, and style when freed.
+				fonts.Free;
+			end;
 		end else begin
 			raise Exception.Create('TIDEThemeHelper.ApplyTheme on component nil')
 		end;
@@ -457,6 +548,69 @@ begin
 	if Supports(BorlandIDEServices, IOTAIDEThemingServices, ThemingServices) then begin
 		themingServices.AddNotifier(_notifier);
 	end;
+end;
+
+class procedure TIDEThemeHelper.ApplyPanelColors(_root : TWinControl);
+var
+	panelColor : TColor;
+	textColor : TColor;
+
+	procedure applyColors(_control : TControl);
+	begin
+		if (_control is TCustomPanel) or (_control is TCustomFrame) or (_control is TSplitter) then begin
+			// These containers can resolve StyleServices to the DLL's light system style.
+			// Paint their explicit IDE color instead of allowing seClient to override it.
+			_control.StyleElements := _control.StyleElements - [seClient];
+			if _control is TWinControl then
+				TThemeWinControlAccess(_control).ParentBackground := False;
+			TThemeControlAccess(_control).ParentColor := False;
+			TThemeControlAccess(_control).Color := panelColor;
+			TThemeControlAccess(_control).Font.Color := textColor;
+		end;
+		if _control is TWinControl then begin
+			for var i := 0 to TWinControl(_control).ControlCount - 1 do
+				applyColors(TWinControl(_control).Controls[i]);
+		end;
+	end;
+
+begin
+	if not Assigned(_root) then
+		Exit;
+	panelColor := TDarkModeHelper.GetIdeOrSystemColor(clBtnFace);
+	textColor := TDarkModeHelper.GetIdeOrSystemColor(clBtnText);
+	applyColors(_root);
+end;
+
+class procedure TIDEThemeHelper.ApplyTreeBorders(_root : TWinControl);
+var
+	borderColor : TColor;
+
+	procedure applyBorder(_control : TWinControl);
+	begin
+		if _control is TBaseVirtualTree then begin
+			var
+			tree := TThemeVirtualTreeAccess(_control);
+			// seBorder also enables styled scrollbars. The IDE hook restores the tree's
+			// BorderWidth painting after VCL paints the non-client area.
+			tree.StyleElements := tree.StyleElements + [seBorder];
+			tree.ParentCtl3D := False;
+			tree.Ctl3D := False;
+			tree.BorderStyle := bsNone;
+			tree.BevelKind := bkNone;
+			tree.BorderWidth := MulDiv(1, tree.CurrentPPI, 96);
+			tree.Colors.BorderColor := borderColor;
+		end;
+		for var i := 0 to _control.ControlCount - 1 do begin
+			if _control.Controls[i] is TWinControl then
+				applyBorder(TWinControl(_control.Controls[i]));
+		end;
+	end;
+
+begin
+	if not Assigned(_root) then
+		Exit;
+	borderColor := TDarkModeHelper.GetIdeOrSystemColor(clBtnShadow);
+	applyBorder(_root);
 end;
 
 {$ENDIF}
@@ -478,7 +632,7 @@ begin
 	if Assigned(FOnFormCreate) then begin
 		FOnFormCreate(Self);
 	end;
-	{$IFNDEF STANDALONE}
+	{$IF IS_EXTENSION}
 	var
 		formType : TCustomFormClass := PPointer(FForm)^; // see TObject.ClassType implementation
 	OutputDebugString(PChar(FNAME + ': AllowThemes: ' + formType.ClassName));
@@ -526,5 +680,22 @@ function TThemeChangeEventSubscriber.GetOnThemeChanged() : IInvokableEvent<TNoti
 begin
 	Result := FOnThemeChanged;
 end;
+
+{$IF IS_EXTENSION}
+initialization
+
+// Install before any frame constructs its trees: they cache whether a VCL style is active.
+GPreviousVTStyleServices := VTStyleServicesFunc;
+VTStyleServicesFunc := getIDEVirtualTreeStyleServices;
+// The last registered hook is used; unregistering it restores the library's hook.
+TCustomStyleEngine.RegisterStyleHook(TVirtualStringTree, TIDEVirtualTreeScrollBarsHook);
+
+finalization
+
+TCustomStyleEngine.UnRegisterStyleHook(TVirtualStringTree, TIDEVirtualTreeScrollBarsHook);
+// Do not leave a callback into this DLL behind when the extension is unloaded.
+if @VTStyleServicesFunc = @getIDEVirtualTreeStyleServices then
+	VTStyleServicesFunc := GPreviousVTStyleServices;
+{$ENDIF}
 
 end.

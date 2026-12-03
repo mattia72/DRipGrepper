@@ -36,6 +36,7 @@ requires
   vclx,
   xmlrtl,
   VclSmp,
+  VirtualTreesDR,
   SVGIconImageList,
   SVGImage32Package;
 

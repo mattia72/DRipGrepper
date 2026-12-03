@@ -3,6 +3,7 @@ unit RipGrepper.UI.BottomFrame;
 interface
 
 uses
+	RipGrepper.Common.Constants,
 	Winapi.Windows,
 	Winapi.Messages,
 	System.SysUtils,
@@ -35,6 +36,9 @@ type
 		procedure Timer1Timer(Sender : TObject);
 
 		private
+			{$IF IS_EXTENSION}
+			FStatusBarWindowProc : TWndMethod;
+			{$ENDIF}
 			FInfoImageIdx : Integer;
 			FInfoImages : TSVGIconVirtualImageList;
 			FIsInitialized : Boolean;
@@ -42,6 +46,9 @@ type
 			FStatusBarMessage : string;
 			FStatusBarStatistic : string;
 			FStatusBarStatus : string;
+			{$IF IS_EXTENSION}
+			procedure statusBarWindowProc(var _message : TMessage);
+			{$ENDIF}
 			function GetIsInitialized() : Boolean;
 			function IsPanelInfoClicked : Boolean;
 			procedure DrawStatusPanel(ACanvas : TCanvas; const ARect : TRect);
@@ -52,6 +59,7 @@ type
 
 		public
 			constructor Create(AOwner : TComponent); override;
+			destructor Destroy; override;
 			procedure AfterHistObjChange;
 			procedure Initialize();
 			procedure AfterSearch;
@@ -70,13 +78,16 @@ var
 implementation
 
 uses
-	RipGrepper.Common.Constants,
 	RipGrepper.Helper.UI,
 	RipGrepper.UI.MiddleFrame,
 	System.StrUtils,
 	RipGrepper.Tools.DebugUtils,
 	RipGrepper.Tools.ReleaseUtils,
 	RipGrepper.Helper.UI.DarkMode,
+	{$IF IS_EXTENSION}
+	Winapi.UxTheme,
+	Winapi.CommCtrl,
+	{$ENDIF}
 	RipGrepper.UI.SVGIconDataModule;
 
 {$R *.dfm}
@@ -87,7 +98,39 @@ begin
 	BottomFrame := self;
 	FIsInitialized := False;
 	createInfoImages();
+	{$IF IS_EXTENSION}
+	FStatusBarWindowProc := StatusBar1.WindowProc;
+	StatusBar1.WindowProc := statusBarWindowProc;
+	{$ENDIF}
 end;
+
+destructor TRipGrepperBottomFrame.Destroy;
+begin
+	{$IF IS_EXTENSION}
+	if Assigned(StatusBar1) and Assigned(FStatusBarWindowProc) then
+		StatusBar1.WindowProc := FStatusBarWindowProc;
+	{$ENDIF}
+	inherited;
+end;
+
+{$IF IS_EXTENSION}
+procedure TRipGrepperBottomFrame.statusBarWindowProc(var _message : TMessage);
+var
+	backgroundBrush : HBRUSH;
+begin
+	// TCustomStatusBar's default erase paints the system style even for owner-drawn panels.
+	if _message.Msg = WM_ERASEBKGND then begin
+		backgroundBrush := CreateSolidBrush(ColorToRGB(StatusBar1.Color));
+		try
+			Winapi.Windows.FillRect(HDC(_message.WParam), StatusBar1.ClientRect, backgroundBrush);
+		finally
+			DeleteObject(backgroundBrush);
+		end;
+		_message.Result := 1;
+	end else
+		FStatusBarWindowProc(_message);
+end;
+{$ENDIF}
 
 procedure TRipGrepperBottomFrame.createInfoImages();
 const
@@ -329,6 +372,13 @@ end;
 
 procedure TRipGrepperBottomFrame.StatusBar1DrawPanel(StatusBar : TStatusBar; Panel : TStatusPanel; const Rect : TRect);
 begin
+	{$IF IS_EXTENSION}
+	// The native draw-item notification supplies clBtnFace, not the IDE's palette.
+	StatusBar.Canvas.Brush.Color := StatusBar.Color;
+	StatusBar.Canvas.Brush.Style := bsSolid;
+	StatusBar.Canvas.FillRect(Rect);
+	StatusBar.Canvas.Font.Color := TDarkModeHelper.GetThemedTextColor();
+	{$ENDIF}
 	if Panel = StatusBar1.Panels[PNL_STATUS_IDX] then begin
 		DrawStatusPanel(StatusBar.Canvas, Rect);
 	end else if (Panel = StatusBar1.Panels[PNL_INFO_IDX]) and (FInfoImageIdx >= 0) then begin
@@ -338,6 +388,17 @@ begin
 		var
 		y := Rect.Top + (Rect.Height - FInfoImages.Height) div 2;
 		FInfoImages.Draw(StatusBar.Canvas, x, y, FInfoImageIdx);
+	{$IF IS_EXTENSION}
+	end else begin
+		var
+		textRect := Rect;
+		var
+		text := Panel.Text;
+		InflateRect(textRect, -4, 0);
+		StatusBar.Canvas.Brush.Style := bsClear;
+		StatusBar.Canvas.TextRect(textRect, text,
+			[DT_ALIGN[Panel.Alignment], tfSingleLine, tfVerticalCenter, tfEndEllipsis, tfNoPrefix]);
+	{$ENDIF}
 	end;
 end;
 
@@ -351,6 +412,18 @@ begin
 	end else begin
 		StyleName := _sNewStyle;
 	end;
+	{$IF IS_EXTENSION}
+	StatusBar1.StyleElements := StatusBar1.StyleElements - [seClient, seFont];
+	StatusBar1.Color := TDarkModeHelper.GetIdeOrSystemColor(clBtnFace);
+	StatusBar1.Font.Color := TDarkModeHelper.GetThemedTextColor();
+	for var i := 0 to StatusBar1.Panels.Count - 1 do begin
+		StatusBar1.Panels[i].Style := psOwnerDraw;
+		StatusBar1.Panels[i].Bevel := pbNone;
+	end;
+	SetWindowTheme(StatusBar1.Handle, '', '');
+	SendMessage(StatusBar1.Handle, SB_SETBKCOLOR, 0, ColorToRGB(StatusBar1.Color));
+	StatusBar1.Invalidate;
+	{$ENDIF}
 	dbgMsg.Msg('Theme: ' + StyleName);
 end;
 
