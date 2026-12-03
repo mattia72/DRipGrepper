@@ -9,6 +9,13 @@
 ### 🔄 Changed
 
 ### 🐞 Fixed
+
+- History/result trees and headers keep consistent fonts and correct DPI scaling across theme changes, window recreation, and monitor moves.
+- **extension** Main-window backgrounds, edit boxes, status bar, and trees now follow the IDE palette, including dark mode, themed scrollbars, and thin tree borders.
+- **extension** Dockable-window theme initialization preserves docking, bounds, and history; the search dialog waits until the window is ready.
+- **standalone** Toolbar, disabled Save, and status icons refresh at startup and when switching between light and dark themes.
+- **extension** IDE toolbar and Tools menu icons follow the active theme, scale with DPI, and use transparent bitmap edges to avoid white halos.
+- **extension** Toolbar and Tools menu commands retain their handlers after applying settings; Open With is enabled only when a file editor is open.
 - https://github.com/mattia72/DRipGrepper/issues/17
 
 ## [v5.1.0-beta] - 2026-11-12
