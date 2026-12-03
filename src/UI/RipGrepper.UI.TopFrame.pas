@@ -216,6 +216,7 @@ type
 			procedure SearchForText(Sender : TBaseVirtualTree; Node : PVirtualNode; Data : Pointer; var Abort : Boolean);
 			procedure SetFilterBtnImage(const _bOn : Boolean = True);
 			procedure SetGuiReplaceMode(const _modes : TGuiReplaceModes; const _sReplaceText : string = '');
+			procedure UpdateIconTheme;
 			procedure UpdateUIStyle(_sNewStyle : string = '');
 			property IsGuiReplaceMode : Boolean read GetIsGuiReplaceMode;
 			property IsInitialized : Boolean read GetIsInitialized;
@@ -269,23 +270,9 @@ const
 constructor TRipGrepperTopFrame.Create(AOwner : TComponent);
 begin
 	inherited Create(AOwner);
-	{ The color must be set before the list builds its images (first use, e.g. AddDisabledIconVariant), }
-	{ a later change doesn't reach the already built images. The frame is recreated on theme change. }
-	SvgImgLstTopFrame.FixedColor := TDarkModeHelper.GetIconColor();
-	{ The shared items cache their rendered bitmaps, so the color of the list alone is not enough after a theme }
-	{ change: the images rendered for the previous theme would be reused. Changing the color of the items }
-	{ invalidates that cache. Items with 'icon-' prefix have their own fixed color. }
-	if Assigned(SVGIconDataModule) then begin
-		var
-		items := SVGIconDataModule.SVGIconImageCollection1.SVGIconItems;
-		for var i : Integer := 0 to items.Count - 1 do begin
-			if not items[i].IconName.StartsWith('icon-') then begin
-				items[i].FixedColor := SvgImgLstTopFrame.FixedColor;
-			end;
-		end;
-	end;
+	TDarkModeHelper.SetIconTheme(self);
 	TDebugUtils.MsgFmt('TRipGrepperTopFrame.Create: icon color %s, theme "%s", mode %d, IDE window color $%.6x',
-		{ } [ColorToString(SvgImgLstTopFrame.FixedColor), TDarkModeHelper.GetActualThemeName(),
+		{ } [ColorToString(TDarkModeHelper.GetIconColor()), TDarkModeHelper.GetActualThemeName(),
 		{ } Ord(TDarkModeHelper.GetActualThemeMode()), Integer(TDarkModeHelper.GetIdeSystemColor(clWindow))]);
 	FDpiScaler := TRipGrepperDpiScaler.Create(self, False);
 	TopFrame := self;
@@ -1190,28 +1177,27 @@ begin
 		{ current theme color on theme changes, except ones whose IconName starts with 'icon-' - }
 		{ that prefix is required here so our own FixedColor below survives future theme changes. }
 		newItem.IconName := disabledIconName;
-		{ Derive the disabled shade from the icon's actual current enabled color rather than }
-		{ TDarkModeHelper.GetActualThemeMode - the IDE's active style name ("Mountain_Mist" etc.) }
-		{ does not match the hardcoded 'Carbon'/'Dark'/'Windows'/'Light' names that function looks }
-		{ for, so it does not reliably reflect what color TDarkModeHelper actually applied here. }
-		var
-		enabledColor := srcItem.FixedColor;
-		if enabledColor = clDefault then begin
-			enabledColor := SvgImgLstTopFrame.FixedColor;
-		end;
-		var
-		enabledRGB := ColorToRGB(enabledColor);
-		var
-		luminance := (GetRValue(enabledRGB) * 299 + GetGValue(enabledRGB) * 587 + GetBValue(enabledRGB) * 114) div 1000;
-		if luminance < 128 then begin
-			newItem.FixedColor := TColor($00D4D4D4); // enabled is dark (light theme) - fade toward a pale gray
-		end else begin
-			newItem.FixedColor := TColor($00404040); // enabled is light (dark theme) - fade toward a dark gray
-		end;
+	end;
+	// Refresh reused variants too: the standalone frame survives theme changes.
+	var
+	enabledColor := srcItem.FixedColor;
+	if enabledColor = clDefault then begin
+		enabledColor := TDarkModeHelper.GetIconColor();
+	end;
+	var
+	enabledRGB := ColorToRGB(enabledColor);
+	var
+	luminance := (GetRValue(enabledRGB) * 299 + GetGValue(enabledRGB) * 587 + GetBValue(enabledRGB) * 114) div 1000;
+	if luminance < 128 then begin
+		newItem.FixedColor := TColor($00D4D4D4);
+	end else begin
+		newItem.FixedColor := TColor($00404040);
 	end;
 	{ Register the new collection item as a named entry in the local virtual image list, }
 	{ so Action.ImageName can resolve it - CollectionName-only items aren't auto-visible. }
-	SvgImgLstTopFrame.Add(newItem.IconName, newItem.IconName);
+	if SvgImgLstTopFrame.GetIndexByName(newItem.IconName) < 0 then begin
+		SvgImgLstTopFrame.Add(newItem.IconName, newItem.IconName);
+	end;
 end;
 
 function TRipGrepperTopFrame.GetDisabledIconName(const _sIconName : string) : string;
@@ -1427,6 +1413,13 @@ procedure TRipGrepperTopFrame.UpdateReplaceMenu;
 begin
 	ActionReplaceCaseSensitive.Checked := EGuiReplaceMode.grmCaseSensitive in FGuiReplaceModes;
 	ActionReplaceUseRegex.Checked := EGuiReplaceMode.grmUseRegex in FGuiReplaceModes;
+end;
+
+procedure TRipGrepperTopFrame.UpdateIconTheme;
+begin
+	TDarkModeHelper.SetIconTheme(self);
+	AddDisabledIconVariant('content-save-all-outline');
+	SvgImgLstTopFrame.UpdateImageList;
 end;
 
 procedure TRipGrepperTopFrame.UpdateUIStyle(_sNewStyle : string = '');

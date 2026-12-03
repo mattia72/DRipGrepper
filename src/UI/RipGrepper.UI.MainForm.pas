@@ -128,6 +128,7 @@ begin
 	// it works only in ctor :/ 
 	dbgMsg.MsgFmt('ColorTheme: %s', [colorTheme]);
 	ThemeHandler.HandleThemes(colorTheme);
+	OnThemeChanged(self);
 	TDebugUtils.DebugMessage('TRipGrepperForm.Create AOwner STANDALONE');
 	Init;
 	{$ENDIF}
@@ -227,6 +228,12 @@ end;
 procedure TRipGrepperForm.OnThemeChanged(Sender : TObject);
 begin
 	TDarkModeHelper.SetIconTheme(self);
+	if Assigned(ParentFrame1) then begin
+		if Assigned(ParentFrame1.TopFrame) then
+			ParentFrame1.TopFrame.UpdateIconTheme;
+		if Assigned(ParentFrame1.BottomFrame) then
+			ParentFrame1.BottomFrame.UpdateIconTheme;
+	end;
 end;
 
 procedure TRipGrepperForm.WMSettingChange(var message : TWMSettingChange);
@@ -243,6 +250,7 @@ begin
 		dbgMsg.MsgFmt('ColorTheme:', [colorTheme]);
 
 		ThemeHandler.HandleThemes(colorTheme);
+		OnThemeChanged(self);
 
 	end;
 end;

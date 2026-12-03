@@ -65,6 +65,7 @@ type
 			procedure AfterSearch;
 			procedure BeforeSearch(var _bAbort : Boolean);
 			procedure SetReadyStatus;
+			procedure UpdateIconTheme;
 			procedure UpdateUIStyle(_sNewStyle : string = '');
 			property IsInitialized : Boolean read GetIsInitialized;
 			property StatusBarMessage : string read FStatusBarMessage write FStatusBarMessage;
@@ -146,8 +147,7 @@ begin
 	if not Assigned(infoItem) then begin
 		Exit;
 	end;
-	{ The color must be set before the list builds its images, so it is fixed here. The frame is recreated }
-	{ on theme change. The 'icon-' prefix keeps the color across TDarkModeHelper.SetIconTheme. }
+	// The special icon keeps its own color when the shared collection is themed.
 	infoItem.FixedColor := TDarkModeHelper.GetIconColor();
 
 	FInfoImages := TSVGIconVirtualImageList.Create(self);
@@ -399,6 +399,21 @@ begin
 		StatusBar.Canvas.TextRect(textRect, text,
 			[DT_ALIGN[Panel.Alignment], tfSingleLine, tfVerticalCenter, tfEndEllipsis, tfNoPrefix]);
 	{$ENDIF}
+	end;
+end;
+
+procedure TRipGrepperBottomFrame.UpdateIconTheme;
+begin
+	if not Assigned(FInfoImages) or (FInfoImageIdx < 0) then begin
+		Exit;
+	end;
+	var
+	infoItem := SVGIconDataModule.SVGIconImageCollection1.SVGIconItems.GetIconByName(
+		FInfoImages.GetNameByIndex(FInfoImageIdx));
+	if Assigned(infoItem) then begin
+		infoItem.FixedColor := TDarkModeHelper.GetIconColor();
+		FInfoImages.UpdateImageList;
+		StatusBar1.Invalidate;
 	end;
 end;
 

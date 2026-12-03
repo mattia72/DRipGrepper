@@ -288,9 +288,13 @@ begin
 			Result := TColor($00A0A0A0);
 		end;
 		tmSystem : begin
-			{ Unknown theme name, e.g. a custom IDE theme: decide by the brightness of the window color }
+			// Custom styles may have any name; use the active style's window color.
 			var
+			{$IFDEF STANDALONE}
+			rgb := ColorToRGB(TStyleManager.ActiveStyle.GetSystemColor(clWindow));
+			{$ELSE}
 			rgb := ColorToRGB(GetIdeOrSystemColor(clWindow));
+			{$ENDIF}
 			if (GetRValue(rgb) + GetGValue(rgb) + GetBValue(rgb)) div 3 < 128 then begin
 				Result := TColor($00A0A0A0);
 			end;
@@ -381,18 +385,19 @@ begin
 				subImgList.SVGIconItems[j].GrayScale := False;
 			end;
 		end else if (subCmp is TSVGIconVirtualImageList) and (TSVGIconVirtualImageList(subCmp).ImageCollection is TSVGIconImageCollection) then begin
-			{ Icons are shared via SVGIconDataModule.SVGIconImageCollection1, so this recolors that }
-			{ collection once - harmless if reached again through another virtual image list. }
+			// Use the item colors, including the original colors of multicolor icons.
+			TSVGIconVirtualImageList(subCmp).FixedColor := clDefault;
+			TSVGIconVirtualImageList(subCmp).GrayScale := False;
 			collection := TSVGIconImageCollection(TSVGIconVirtualImageList(subCmp).ImageCollection);
 			for var j := 0 to collection.SVGIconItems.Count - 1 do begin
-				{ Items prefixed with 'icon-' (e.g. the disabled icon variants added by }
-				{ TRipGrepperTopFrame.AddDisabledIconVariant) keep their own FixedColor across }
-				{ theme changes, so leave them untouched here. }
+				// Special icons retain their own colors; their owners refresh themed variants.
 				if not collection.SVGIconItems[j].IconName.StartsWith('icon-') then begin
 					collection.SVGIconItems[j].FixedColor := _color;
 					collection.SVGIconItems[j].GrayScale := False;
 				end;
 			end;
+			// Rebuild cached images too; standalone frames survive theme changes.
+			TSVGIconVirtualImageList(subCmp).UpdateImageList;
 		end else if subCmp is TWinControl then begin
 			setFixedColorInSVGImgLists(TWinControl(subCmp), _color);
 		end;
@@ -401,12 +406,7 @@ end;
 
 class procedure TDarkModeHelper.SetIconTheme(_ctrl : TWinControl);
 begin
-	var
-	color := clBlack;
-	if tmDark = TDarkModeHelper.GetActualThemeMode then begin
-		color := clGray;
-	end;
-	setFixedColorInSVGImgLists(_ctrl, color);
+	setFixedColorInSVGImgLists(_ctrl, GetIconColor());
 end;
 
 class procedure TDarkModeHelper.setDarkThemeMode(_component : TComponent);
